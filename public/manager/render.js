@@ -91,8 +91,11 @@ const consoleUrl = (id) => `${app || location.origin}/#${encodeURIComponent(id)}
 function sessionCard(s) {
   const a = (last?.agents || {})[s.id], b = a?.brief || {};
   const where = s.terminal ? 'Remote Terminal' : 'outside Remote Terminal';
-  const when = s.updated ? ' · ' + ago(s.updated) : '';
-  return { type: 'card', key: s.id, clamp: true, cls: 'agent ' + String(s.status).toLowerCase().replace(/\W/g, ''), title: s.name, subtitle: `${s.cwd} · ${where}${when}`, badge: s.status,
+  // Recency from the transcript itself (s.mtime): the session file's updatedAt moves without real work.
+  const t = s.mtime || s.updated, when = t ? ' · active ' + ago(t) : '';
+  const stale = b.for && s.mtime && s.mtime - b.for > 30;
+  const age = b.at ? ` · summary ${ago(b.at / 1000)}${stale ? ' (outdated)' : ''}` : '';
+  return { type: 'card', key: s.id, clamp: true, cls: 'agent ' + String(s.status).toLowerCase().replace(/\W/g, ''), title: s.name, subtitle: `${s.cwd} · ${where}${when}${age}`, badge: s.status,
     head: { type: 'button', label: 'Chat ›', action: 'open_chat', args: { id: s.id } },
     text: [b.title, b.task || s.lastText].filter(Boolean).join(' — '), children: [{ type: 'next', id: s.id }] };
 }
@@ -171,7 +174,7 @@ const kind = (s) => { const v = String(s.status).toLowerCase(); return v === 'ru
 
 // What to show before the manager has designed anything, or when it is off.
 function fallback(fleet) {
-  const S = [...fleet.sessions].sort((a, b) => (RANK[kind(a)] - RANK[kind(b)]) || ((b.updated || 0) - (a.updated || 0)));
+  const S = [...fleet.sessions].sort((a, b) => (RANK[kind(a)] - RANK[kind(b)]) || ((b.mtime || b.updated || 0) - (a.mtime || a.updated || 0)));
   const count = (k) => S.filter((s) => kind(s) === k).length;
   const shown = filter === 'all' ? S : S.filter((s) => kind(s) === filter);
   return { type: 'stack', children: [
@@ -233,6 +236,7 @@ function route() { const m = location.hash.match(/^#\/a\/([\w-]+)$/); return m ?
 
 function render(s) {
   last = s;
+  window.deckUpdate?.();
   vstatus(s.voice);
   const id = route();
   $('board').hidden = !!id; $('agent').hidden = !id;
@@ -246,7 +250,8 @@ function render(s) {
   const k = el('button', '', 'Keep all going'); k.title = "Send each idle agent its top suggested move";
   k.onclick = async () => { k.disabled = true; await act('continue_all'); k.disabled = false; };
   bar.append(b, r, k);
-  const tree = node(fallback(s.fleet), s.fleet) // a fixed board: the model's layout reshuffled cards between updates, ui = $('ui');
+  // A fixed board: the model's layout reshuffled cards between updates.
+  const tree = node(fallback(s.fleet), s.fleet), ui = $('ui');
   if (ui.firstChild) morph(ui.firstChild, tree); else ui.append(tree);
   const busy = $('busy'); busy.hidden = !s.busy;
   if (s.busy) busy.lastChild.textContent = s.busy.reason === 'user' ? 'Manager is thinking about your message…' : 'Manager is updating the board…';

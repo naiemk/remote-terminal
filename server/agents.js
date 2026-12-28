@@ -5,7 +5,7 @@
 import { spawn } from 'node:child_process';
 import os from 'node:os';
 import fs from 'node:fs';
-import { snapshot, digest, projectContext } from './fleet.js';
+import { snapshot, digest, projectContext, profile } from './fleet.js';
 import { askHaiku } from './haiku.js';
 
 const TICK_MS = 3000;
@@ -27,9 +27,15 @@ const BRIEF_SYSTEM = `You are the project manager for one Claude Code agent. The
 doing, so you tell them, in full and concretely. You get its working directory, project files, git state and recent
 activity. You may also have read-only tools (Read, Glob, Grep) in the project: when the agent is idle or its next step is unclear,
 spend them to understand the project (README, docs, roadmap/TODO, source layout, open work) before answering.
+Every activity line starts with its age ("[3h ago]"); the newest is last. Describe the CURRENT state from the newest
+lines: work from hours or days ago that was finished or dropped is history, not what it is doing now. Mention when
+something happened if it is not recent ("2 days ago it shipped X"). Use the original request to explain what the
+session is about overall.
 Reply with ONE JSON object and nothing else (plain text values, no markdown):
 {"title": "a short name for this piece of work, 3-8 words",
  "project": "what the project is and the bigger goal, 1-2 sentences",
+ "about": "what this whole session is about: what it was started for and the thread through everything it has done, 2-3 sentences",
+ "done": ["what it has finished so far, newest first, each 4-12 words", up to 4],
  "kind": "feature" | "app" | "research" | "bugfix" | "ops" | "other",
  "task": "the current job or task: what is being done right now and why, 2-5 sentences, enough that someone who forgot can pick it back up",
  "chat": "summary of the latest conversation with the person: what they asked, what the agent answered or did, what was left open, 2-5 sentences",
@@ -153,8 +159,10 @@ Never call SendMessage a second time. Reply with nothing else.`);
   // The brief at the top of an agent's page: where it stands, the project behind it, any blocker, and
   // three suggested next moves; refreshed when the transcript has moved on.
   async function brief(s) {
-    const d = digest(s.sid);
-    const prompt = `Agent "${s.name}" (${s.status}) in ${s.cwd}\n\nPROJECT\n${await projectContext(s.cwd)}\n\nRECENT ACTIVITY\n${d.text}`;
+    const d = digest(s.sid, 0, 40), p = profile(s.sid) || {};
+    const age = (t) => (t ? `${Math.round((Date.now() / 1000 - t) / 60)} minutes ago` : 'unknown');
+    const prompt = `Agent "${s.name}" (${s.status}) in ${s.cwd}. Started ${age(s.started)}; last activity ${age(s.mtime)}; ${p.prompts || 0} prompts from the person.
+${p.first ? `\nORIGINAL REQUEST (how the session began)\n${p.first}\n` : ''}\nPROJECT\n${await projectContext(s.cwd)}\n\nRECENT ACTIVITY (oldest first)\n${d.text}`;
     let lastErr;
     for (let i = 0; i < 2; i++) {
       try {
@@ -167,7 +175,8 @@ Never call SendMessage a second time. Reply with nothing else.`);
           .filter((n) => n.label && n.prompt).slice(0, 3);
         if (!next.length && !j.state) throw new Error('empty brief');
         const f = (v, n) => String(v || '').slice(0, n);
-        return { title: f(j.title, 100), project: f(j.project, 500), kind: f(j.kind || 'other', 20), task: f(j.task, 1200), chat: f(j.chat, 1200), text: f(j.state, 1500), blocker: String(j.blocker || '').slice(0, 400), next };
+        const done = (Array.isArray(j.done) ? j.done : []).map((x) => f(x, 120)).filter(Boolean).slice(0, 4);
+        return { at: Date.now(), about: f(j.about, 600), done, title: f(j.title, 100), project: f(j.project, 500), kind: f(j.kind || 'other', 20), task: f(j.task, 1200), chat: f(j.chat, 1200), text: f(j.state, 1500), blocker: String(j.blocker || '').slice(0, 400), next };
       } catch (e) { lastErr = e; }
     }
     return { text: '', error: lastErr?.message || 'failed' };
@@ -276,7 +285,9 @@ Never call SendMessage a second time. Reply with nothing else.`);
     stop() { clearInterval(scanTimer); if (timer) clearInterval(timer); },
     view() {
       const o = {};
-      for (const [id, c] of chats) o[id] = { screen: (find(id)?.status === 'waiting' && find(id)?.terminal) ? screen(find(id).terminal) : '', msgs: c.msgs, pending: !!c.pending, summary: c.summary.text, summarizing: c.summary.busy, brief: { title: c.summary.title || '', task: c.summary.task || '', chat: c.summary.chat || '', project: c.summary.project || '', kind: c.summary.kind || '', blocker: c.summary.blocker || '', next: c.summary.next || [] } };
+      for (const [id, c] of chats) o[id] = { screen: (find(id)?.status === 'waiting' && find(id)?.terminal) ? screen(find(id).terminal) : '', msgs: c.msgs, pending: !!c.pending, summary: c.summary.text, summarizing: c.summary.busy, brief: { title: c.summary.title || '', task: c.summary.task || '', chat: c.summary.chat || '', project: c.summary.project || '', kind: c.summary.kind || '', blocker: c.summary.blocker || '', next: c.summary.next || [],
+        about: c.summary.about || '', done: c.summary.done || [], state: c.summary.text || '', at: c.summary.at || 0, for: c.summary.for || 0 } };
+      for (const s of known) if (o[s.id]) o[s.id].profile = profile(s.sid);
       return o;
     },
   };
