@@ -51,7 +51,7 @@ export function createManagerServer({ manager, agents, killTerminal, guide, dir,
         manager.poll();
       }
       else if (b.action === 'reload') { setTimeout(() => reload().catch((e) => console.error(`Manager reload failed: ${e.message}`)), 50); }
-      else if (b.action === 'agent_send') result = await agents.send(String(b.args?.id || ''), b.text);
+      else if (b.action === 'agent_send') result = await agents.send(String(b.args?.id || ''), b.text, b.args?.expect ? String(b.args.expect) : '');
       else if (b.action === 'continue_all' || b.action === 'tell_all') {
         // Only idle agents inside our terminals: typing into a busy or waiting one would mangle its prompt.
         const idle = manager.fleet().sessions.filter((x) => x.terminal && x.status === 'idle').map((x) => x.id);

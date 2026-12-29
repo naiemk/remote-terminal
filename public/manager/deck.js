@@ -1,7 +1,7 @@
 // The deck: one profile card per running agent, like a dating app. Scroll a card up for its story
 // (about, done, now, next). Swipe right: out of the deck until the agent has something new.
-// Swipe left: keep it; it goes to the back and is shown again. Uses render.js globals (last, el, act, ago,
-// nextBox, morph, RANK, kind, consoleUrl).
+// Swipe left: keep it; it goes to the back and is shown again. Uses render.js globals (last, el, ago,
+// nextBox, factChips, needsOf, statusEl, morph, RANK, kind, consoleUrl).
 (() => {
   const SEEN = 'deckSeen';
   const load = () => { try { return JSON.parse(localStorage.getItem(SEEN)) || {}; } catch { return {}; } };
@@ -79,11 +79,14 @@
     const pic = el('div', 'dpic', KIND[b.kind] || KIND.other);
     const who = el('div', 'dwho');
     const nm = el('div', 'dname'); nm.append(el('span', '', s.name), el('span', 'dage', s.started ? dur(Date.now() / 1000 - s.started) : ''));
-    who.append(nm, el('div', 'dtag', b.title || 'Reading the session…'), el('div', 'dloc', `${s.cwd} · ${s.terminal ? 'Remote Terminal' : 'outside Remote Terminal'}`));
-    hero.append(pic, el('span', 'badge dbadge ' + kind(s), s.status), who);
+    who.append(nm, el('div', 'dtag', b.headline || b.title || 'Reading the session…'), el('div', 'dloc', `${s.cwd} · ${s.terminal ? 'Remote Terminal' : 'outside Remote Terminal'}`));
+    const st = statusEl(s); st.classList.add('dbadge');
+    hero.append(pic, st, who);
     e.append(hero);
 
     const body = el('div', 'dbody');
+    const nd = needsOf(s.id); if (nd) { const n = el('div', 'needs'); n.append(el('b', '', 'Needs you'), el('span', '', nd)); body.append(n); }
+    const fc = factChips(s.id); if (fc) body.append(fc);
     // Vital signs: activity, kind of work, and when it last did anything, with no model involved.
     const vit = el('div', 'dvitals');
     const sp = el('div', 'vbox'); sp.append(spark(p.hours || new Array(12).fill(0)), el('small', '', 'activity, last 12 h'));
@@ -98,16 +101,17 @@
     body.append(el('div', 'dfresh' + (stale ? ' stale' : ''), !b.at ? (a.summarizing ? 'Writing the summary…' : b.task || b.text ? 'Summary age unknown (written by an older server).' : 'No summary yet.')
       : `Summary written ${ago(b.at / 1000)}` + (stale ? (a.summarizing ? ' · the agent has moved on, updating now…' : ' · the agent has moved on since; it will be updated') : '')));
 
-    body.append(sec('About', el('p', '', b.about || b.project || s.lastText || '—')));
+    if (b.story) body.append(sec('Story', el('p', '', b.story)));
+    else body.append(sec('About', el('p', '', b.about || b.project || s.lastText || '—')));
     if (p.first) body.append(sec('Started with', el('blockquote', '', p.first)));
     if (b.done?.length) { const ul = el('ul', 'done'); for (const d of b.done) ul.append(el('li', '', d)); body.append(sec('Done so far', ul)); }
-    body.append(sec('Now', el('p', '', b.task || s.lastText || '—'), ...(b.state ? [el('p', 'mut', b.state)] : [])));
-    body.append(sec('Next', nextBox(s.id)));
+    if (!b.story) body.append(sec('Now', el('p', '', b.task || s.lastText || '—'), ...(b.state ? [el('p', 'mut', b.state)] : [])));
+    body.append(sec('Next', nextBox(s.id, { why: true })));
     if (b.chat) body.append(sec('Last conversation', el('p', 'mut', b.chat)));
-    const go = el('div', 'dlinks'), chat = el('button', '', 'Open chat ›');
+    const go = el('div', 'dlinks'), chat = el('button', 'btn secondary', 'Open agent page');
     chat.onclick = () => { hide(); location.hash = '#/a/' + s.id; };
     go.append(chat);
-    if (s.terminal) { const t = el('button', '', 'Open terminal'); t.onclick = () => window.open(consoleUrl(s.terminal), '_blank'); go.append(t); }
+    if (s.terminal) { const t = el('button', 'btn ghost', 'Open terminal'); t.onclick = () => window.open(consoleUrl(s.terminal), '_blank'); go.append(t); }
     body.append(go);
     e.append(body);
     return e;
