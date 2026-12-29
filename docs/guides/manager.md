@@ -38,6 +38,33 @@ filter the cards; the choice is remembered per browser.
   skipped, because typing into them would mangle their prompt.
 - **⋯ → About & version** shows the running version and the latest one, and whether you are up to date.
 
+## Agent profiles (the deck)
+
+The card button (🃏) in the header opens one profile card per running agent, like a dating app. Its red badge
+counts the agents with news. Each card shows:
+
+* **Hero:** the agent's name, how long it has run, a one-line title, the folder and its status.
+* **Vital signs, read straight from the transcript with no model involved:**
+  * an activity chart for the last 12 hours
+  * the mix of tool calls (edit, read, run)
+  * when it was last active and last replied
+  * how many prompts you sent recently
+* **Story** (scroll the card):
+  * **About:** what the session is for overall
+  * **Started with:** your first request
+  * **Done so far** and **Now:** what it is doing at this moment
+  * **Next:** the three suggested moves; tap one to send it
+  * **Last conversation**
+* A line saying when the summary was written, and whether the agent has moved on since.
+
+Swipe right (or **Done →**, or the → key) to take the card out of the deck until the agent has news: new
+transcript activity, a new summary, or starting to wait on you. Swipe left (**← Keep**, ←) to keep it; it moves to the
+back and shows again next time. **Show all** brings back every card. Your choices are saved in this browser.
+
+Summaries are written from timestamped activity plus the session's first request and age, so they describe what is
+happening now rather than old finished work. Board cards show when the agent was last active (from the transcript)
+and how old the summary is, marked *outdated* when the agent has done more since.
+
 ## Terminated sessions
 
 Claude sessions that ended without being quit (their terminal was stopped, the server restarted, the machine

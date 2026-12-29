@@ -89,6 +89,56 @@ export function lastParagraph(sessionId, max = 600) {
   return '';
 }
 
+// "[3h ago] " in front of each digest line, so a model can tell old work from what is happening now.
+const when = (ts) => { const t = Date.parse(ts); if (!t) return ''; const m = Math.max(0, Math.round((Date.now() - t) / 60_000)); return `[${m < 60 ? `${m}m` : m < 2880 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`} ago] `; };
+// The text the person typed, skipping tool results and the hidden command/caveat wrappers Claude Code adds.
+const userText = (c) => {
+  const t = typeof c === 'string' ? c : Array.isArray(c) ? c.find((b) => b.type === 'text')?.text || '' : '';
+  return /^\s*<(command-|local-command|system-reminder)|^Caveat:/.test(t) ? '' : t;
+};
+
+// A profile of a session from its transcript, no LLM: the request it started with, how many prompts and
+// tool calls, what kind of work the tools were (edit/read/run/other), activity per hour over the last 12 hours,
+// and when it last replied. Cached by the transcript's mtime.
+const profiles = new Map();
+export function profile(sessionId) {
+  const file = findTranscript(sessionId);
+  if (!file) return null;
+  let st; try { st = fs.statSync(file); } catch { return null; }
+  const hit = profiles.get(sessionId);
+  if (hit && hit.mtime === st.mtimeMs) return hit.p;
+  let first = '', firstAt = 0;
+  try {
+    const fd = fs.openSync(file, 'r'), buf = Buffer.alloc(Math.min(st.size, 256_000));
+    fs.readSync(fd, buf, 0, buf.length, 0); fs.closeSync(fd);
+    for (const l of buf.toString('utf8').split('\n')) {
+      let d; try { d = JSON.parse(l); } catch { continue; }
+      firstAt ||= Date.parse(d.timestamp) || 0;
+      const t = d.type === 'user' && userText(d.message?.content).trim();
+      if (t) { first = t.slice(0, 400); break; }
+    }
+  } catch {}
+  const now = Date.now(), hours = new Array(12).fill(0), tools = { edit: 0, read: 0, run: 0, other: 0 };
+  let prompts = 0, calls = 0, lastReplyAt = 0, lastPromptAt = 0;
+  for (const l of tailLines(file, 20_000, 3_000_000)) {
+    let d; try { d = JSON.parse(l); } catch { continue; }
+    const t = Date.parse(d.timestamp) || 0, c = d.message?.content, h = Math.floor((now - t) / 3_600_000);
+    if (d.type === 'assistant' && Array.isArray(c)) {
+      if (t && h >= 0 && h < 12) hours[11 - h]++;
+      for (const b of c) {
+        if (b.type === 'text' && b.text?.trim()) lastReplyAt = Math.max(lastReplyAt, t);
+        if (b.type !== 'tool_use') continue;
+        calls++;
+        tools[/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(b.name) ? 'edit' : /^(Read|Grep|Glob|WebFetch|WebSearch)$/.test(b.name) ? 'read' : /^(Bash|BashOutput|Monitor)$/.test(b.name) ? 'run' : 'other']++;
+      }
+    } else if (d.type === 'user' && userText(c).trim()) { prompts++; lastPromptAt = Math.max(lastPromptAt, t); }
+  }
+  const p = { first, firstAt, prompts, calls, tools, hours, lastReplyAt, lastPromptAt };
+  profiles.set(sessionId, { mtime: st.mtimeMs, p });
+  if (profiles.size > 100) profiles.delete(profiles.keys().next().value);
+  return p;
+}
+
 // A plain-text digest of what the agent said and did since `sinceMs` (or its last `max` entries),
 // small enough to hand to a model. `count` is how many entries it holds.
 export function digest(sessionId, sinceMs = 0, max = 30) {
@@ -98,15 +148,15 @@ export function digest(sessionId, sinceMs = 0, max = 30) {
   for (const l of tailLines(file, 400, 600_000)) {
     let d; try { d = JSON.parse(l); } catch { continue; }
     if (sinceMs && Date.parse(d.timestamp) < sinceMs) continue;
-    const c = d.message?.content;
+    const c = d.message?.content, at = when(d.timestamp);
     if (d.type === 'assistant' && Array.isArray(c)) {
       for (const b of c) {
-        if (b.type === 'text' && b.text.trim()) out.push(`agent: ${b.text.trim().slice(0, 500)}`);
-        else if (b.type === 'tool_use') out.push(`tool: ${b.name} ${JSON.stringify(b.input || {}).slice(0, 120)}`);
+        if (b.type === 'text' && b.text.trim()) out.push(`${at}agent: ${b.text.trim().slice(0, 500)}`);
+        else if (b.type === 'tool_use') out.push(`${at}tool: ${b.name} ${JSON.stringify(b.input || {}).slice(0, 120)}`);
       }
     } else if (d.type === 'user' && !sinceMs) {
-      const t = typeof c === 'string' ? c : Array.isArray(c) ? c.find((b) => b.type === 'text')?.text : '';
-      if (t) out.push(`user: ${t.trim().slice(0, 300)}`);
+      const t = userText(c);
+      if (t) out.push(`${at}user: ${t.trim().slice(0, 300)}`);
     }
   }
   const last = out.slice(-max);
