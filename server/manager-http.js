@@ -11,10 +11,10 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 
 export function createManagerServer({ manager, agents, killTerminal, guide, dir, port, checkRequest, sendTo, readBody, reload, about, ended = { list: () => [], restart: () => ({ ok: false, error: 'unavailable' }), dismiss: () => false } }) {
   const clients = new Set();
-  const voice = createVoice({ manager, agents });
   const tts = createTts();
+  const voice = createVoice({ manager, agents, emit: () => broadcast(), clip: (t) => tts.clip(t) });
   const ev = (res, e) => res.write(`data: ${JSON.stringify(e)}\n\n`);
-  const view = () => ({ running: manager.isRunning(), fleet: manager.fleet(), summary: manager.state.summary, ui: manager.state.ui, error: manager.state.error, runs: manager.state.usage.runs, busy: manager.state.busy, log: manager.state.log, agents: agents.view(), voice: voiceStatus(), ended: ended.list() });
+  const view = () => ({ running: manager.isRunning(), fleet: manager.fleet(), summary: manager.state.summary, ui: manager.state.ui, error: manager.state.error, runs: manager.state.usage.runs, busy: manager.state.busy, log: manager.state.log, agents: agents.view(), voice: voiceStatus(), ended: ended.list(), talk: voice.talkView() });
 
   const broadcast = () => { const s = view(); for (const r of clients) ev(r, { type: 'STATE_SNAPSHOT', snapshot: s }); };
 
@@ -64,6 +64,7 @@ export function createManagerServer({ manager, agents, killTerminal, guide, dir,
         else { result.audio = await tts.clip('Hello, this is how I sound.'); broadcast(); }
       }
       else if (b.action === 'voice_install') { ensureVoice((m) => console.log(m)); }
+      else if (b.action === 'talk') result = voice.talk(b.text);
       else if (b.action === 'voice') { result = await voice.speak(b.args?.since); if (result.ok) result.audio = await tts.clip(result.text); }
       else if (b.action === 'restart_session') { result = ended.restart(String(b.args?.sid || '')); manager.poll(); }
       else if (b.action === 'dismiss_session') result = ended.dismiss(String(b.args?.sid || '')) ? { ok: true } : { ok: false, error: 'no such ended session' };

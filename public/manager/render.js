@@ -293,6 +293,7 @@ function route() { const m = location.hash.match(/^#\/a\/([\w-]+)$/); return m ?
 function render(s) {
   last = s;
   window.deckUpdate?.();
+  window.talkUpdate?.(s.talk);
   vstatus(s.voice);
   const id = route();
   $('board').hidden = !!id; $('agent').hidden = !id;
@@ -410,6 +411,7 @@ $('about-close').onclick = () => $('about-dlg').close();
   const label = () => {
     listen.classList.toggle('on', playing); listen.disabled = writing;
     listen.replaceChildren(...(writing ? [el('i', 'spin'), document.createTextNode('Writing…')] : [document.createTextNode(playing ? '■ Stop' : '▶ Listen')]));
+    window.onVoiceState?.(playing);
   };
   label();
   const au = $('vaudio'), SILENT = 'data:audio/wav;base64,UklGRiQAAAAXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
@@ -435,6 +437,9 @@ $('about-close').onclick = () => $('about-dlg').close();
     const parts = text.match(/[^.!?]+[.!?]*\s*/g) || [text];
     parts.forEach((p, i) => { const u = new SpeechSynthesisUtterance(p.trim()); const v = chosen(); if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'en-US'; u.rate = 0.98; if (i === parts.length - 1) u.onend = u.onerror = () => { playing = false; label(); }; ss.speak(u); });
   };
+  // Shared with the talk sheet (talk.js): the same voice, the same stop.
+  const prime = () => { if (ss) { ss.cancel(); ss.speak(new SpeechSynthesisUtterance('')); } au.src = SILENT; au.play().catch(() => {}); };
+  window.voiceOut = { play, say, stop, prime, playing: () => playing };
   async function run(since) {
     if (ss) { ss.cancel(); ss.speak(new SpeechSynthesisUtterance('')); } // unlock audio inside the tap
     au.src = SILENT; au.play().catch(() => {});

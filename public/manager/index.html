@@ -50,7 +50,14 @@
 <div id="deck" hidden role="dialog" aria-label="Agent profiles"><div class="dtop"><button id="deck-close" class="btn ghost icon" aria-label="Close">✕</button><span id="deck-count"></span><button id="deck-all" class="btn ghost" title="Bring back every agent you swiped away">Show all</button></div>
 <div id="deck-stack"></div>
 <div id="deck-acts"><button id="deck-keep" class="btn secondary" title="Keep it in the deck (←)">← Keep</button><button id="deck-out" class="btn primary" title="Done for now: hide until it has news (→)">Done →</button></div></div>
+<button id="talk-fab" class="talkfab" aria-label="Talk to your agents" title="Talk to your agents ( / )"><svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3.5"/></svg></button>
+<div id="talk" hidden role="dialog" aria-modal="true" aria-label="Talk to your agents"><div class="tsheet">
+<div class="ttop"><h2>Talk to your agents</h2><button id="talk-stop" class="btn secondary sm" hidden title="Stop speaking">■ Stop</button><button id="talk-mute" class="btn ghost icon" aria-pressed="false">🔊</button><button id="talk-close" class="btn ghost icon" aria-label="Close" title="Close (Esc)">✕</button></div>
+<div id="talk-log" class="tlog" aria-live="polite"></div>
+<form id="talk-form" class="tform"><textarea id="talk-in" rows="3" placeholder="Ask about your agents, or tell one what to do…" aria-label="Your message" enterkeyhint="send"></textarea><button class="btn primary tsend">Send</button></form>
+</div></div>
 <div id="toasts" aria-live="polite"></div>
 <script src="agent.js"></script>
 <script src="render.js"></script>
-<script src="deck.js"></script></body></html>
+<script src="deck.js"></script>
+<script src="talk.js"></script></body></html>

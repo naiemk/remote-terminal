@@ -237,3 +237,28 @@ body.deck-open{overflow:hidden}
   .ahl{font-size:20px}
   .ahead{flex-direction:column;align-items:flex-start;gap:2px}.ahead .ameta{justify-content:flex-start;flex-wrap:wrap}
 }
+
+/* ---- talk to your agents: the mic button and its sheet ---- */
+body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
+.talkfab{position:fixed;z-index:15;right:max(16px,calc((100vw - 1240px) / 2 + 16px),env(safe-area-inset-right));bottom:calc(20px + env(safe-area-inset-bottom));width:64px;height:64px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--accent);color:var(--on-accent);box-shadow:var(--shadow-lg);transition:transform .08s,filter .12s}
+.talkfab:hover{filter:brightness(1.08)}.talkfab:active{transform:scale(.94)}
+.talkfab:focus-visible{outline:3px solid var(--accent-soft);outline-offset:3px}
+#agent:not([hidden]) ~ .talkfab{bottom:calc(84px + env(safe-area-inset-bottom))} /* above the agent page's message box */
+body.deck-open .talkfab,body.talk-open .talkfab{display:none}
+body.talk-open{overflow:hidden}
+#talk{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.4);display:flex;align-items:flex-end;justify-content:center}
+.tsheet{width:100%;max-width:640px;height:min(88dvh,760px);display:flex;flex-direction:column;background:var(--bg);border:1px solid var(--border);border-bottom:0;border-radius:var(--r-lg) var(--r-lg) 0 0;box-shadow:var(--shadow-lg);padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
+@media(min-width:720px){#talk{align-items:center}.tsheet{border-bottom:1px solid var(--border);border-radius:var(--r-lg);padding-bottom:16px}}
+.ttop{display:flex;align-items:center;gap:6px;padding-bottom:8px;border-bottom:1px solid var(--border)}
+.ttop h2{flex:1;font-size:17px;font-weight:650}
+.tlog{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:12px 0;overscroll-behavior:contain}
+.tlog .m{font-size:15px;max-width:90%}
+.tlog .tw{display:block;font-size:11px;font-weight:650;letter-spacing:.02em;color:var(--muted);margin-bottom:2px}
+.tlog .m.agent{background:var(--busy-soft);border-color:color-mix(in srgb,var(--busy) 25%,transparent)}
+.tlog .tnote,.tlog .tthink{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px}
+.tlog .tnote{align-self:center;background:var(--raised);max-width:100%}.tlog .tnote.bad{color:var(--bad);background:var(--bad-soft)}
+.tempty{margin:auto;text-align:center;color:var(--muted);max-width:320px}
+.tform{display:flex;flex-direction:column;gap:8px;padding-top:10px;border-top:1px solid var(--border)}
+.tform textarea{resize:none;font-size:17px;line-height:1.4;padding:12px 14px;min-height:96px;max-height:30dvh}
+.tsend{height:52px;font-size:17px;border-radius:var(--r)}
+@media(min-width:720px){.tform{flex-direction:row;align-items:stretch}.tform textarea{flex:1}.tsend{height:auto;min-width:110px}}
