@@ -5,7 +5,7 @@
 import { spawn } from 'node:child_process';
 import os from 'node:os';
 import fs from 'node:fs';
-import { snapshot, digest, projectContext, profile } from './fleet.js';
+import { snapshot, digest, context, profile } from './fleet.js';
 import { askHaiku } from './haiku.js';
 
 const TICK_MS = 3000;
@@ -14,8 +14,10 @@ const PICKUP_MS = 90_000;     // idle this long after sending and never started:
 const GIVE_UP_MS = 20 * 60_000;
 const MAX_MSGS = 60;
 
-const SUMMARY_SYSTEM = `You report on a Claude Code agent for someone reading on a phone. Plain text, no markdown,
-at most 3 short sentences. Say what it did or is doing, and anything it needs from the person. Never invent anything.`;
+const SUMMARY_SYSTEM = `You report on a Claude Code agent to the person who gave it a job; they read on a phone.
+Plain text, no markdown, short sentences. Be concrete: name the PR number, the feature, the files or commands that matter
+and whether they passed or failed, or the answer it found. If the person must do something (answer a question, approve,
+merge, log in, test), say exactly what. Never invent anything: if the record does not show it, do not say it.`;
 
 // Haiku words its result differently each time ("DELIVERED", "The message was delivered...", "sent"),
 // so judge by meaning: a clear failure word loses, otherwise a delivery word wins.
@@ -23,29 +25,52 @@ const delivered = (t) => !/\b(FAILED|fail(ed|ure)?|unable|could not|couldn't|can
 // Only an explicit failure is safe to retry; a timeout or odd reply may have sent it already, and a retry would duplicate.
 const failedBeforeSend = (t, code) => /\bFAILED\b/.test(t) || (code !== 0 && !t);
 
-const BRIEF_SYSTEM = `You are the project manager for one Claude Code agent. The person runs several agents and forgets what each is
-doing, so you tell them, in full and concretely. You get its working directory, project files, git state and recent
-activity. You may also have read-only tools (Read, Glob, Grep) in the project: when the agent is idle or its next step is unclear,
-spend them to understand the project (README, docs, roadmap/TODO, source layout, open work) before answering.
-Every activity line starts with its age ("[3h ago]"); the newest is last. Describe the CURRENT state from the newest
-lines: work from hours or days ago that was finished or dropped is history, not what it is doing now. Mention when
-something happened if it is not recent ("2 days ago it shipped X"). Use the original request to explain what the
-session is about overall.
-Reply with ONE JSON object and nothing else (plain text values, no markdown):
-{"title": "a short name for this piece of work, 3-8 words",
- "project": "what the project is and the bigger goal, 1-2 sentences",
- "about": "what this whole session is about: what it was started for and the thread through everything it has done, 2-3 sentences",
- "done": ["what it has finished so far, newest first, each 4-12 words", up to 4],
+const BRIEF_SYSTEM = `You explain one Claude Code agent to the person who runs it. They run several agents at once and come
+back hours later having forgotten what this one was for. In five seconds they must know what is going on, what it needs
+from them, and what to tell it next.
+
+You get: its status (busy = working right now; idle = finished its turn and waiting for the next instruction; waiting =
+stopped at a question or permission prompt in its terminal), THE PERSON'S PROMPTS (their own words: the real goal and
+requirements, oldest first), THE AGENT'S LAST REPLIES (the newest one is where things stand), an UNANSWERED QUESTION if its
+last reply asked the person something, its task list, files edited, commands run, git state, the branch's pull request and
+the project's docs. Lines start with their age ("[3h ago]"). Old work that was finished or dropped is history, not now.
+
+Reply with ONE JSON object and nothing else:
+{"headline": "<=90 chars: what is going on RIGHT NOW, from the person's side. E.g. "Waiting for you to choose how to fix the alert", "PR #1043 is open; checks pass, ready to merge", "Rewriting the brief prompt; tests not run yet"",
+ "needs": "what it needs from the person right now (an answer, a decision, approval, a login, a merge, a manual test), concrete, <=200 chars. Include a choice the agent asked for earlier that the person never answered. Exactly "" when it needs nothing; never write 'nothing' or a soft suggestion here",
+ "phase": "planning" | "building" | "testing" | "review" | "shipping" | "blocked" | "done" | "idle",
+ "story": "2-4 short sentences for someone who forgot everything: the goal in the person's own terms, what has been done, where it is now",
+ "title": "a short name for this piece of work, 3-8 words",
+ "project": "what the project is, 1 sentence",
+ "about": "what the whole session is about, 1-2 sentences",
+ "done": ["finished results, newest first, each 4-12 words", up to 4],
  "kind": "feature" | "app" | "research" | "bugfix" | "ops" | "other",
- "task": "the current job or task: what is being done right now and why, 2-5 sentences, enough that someone who forgot can pick it back up",
- "chat": "summary of the latest conversation with the person: what they asked, what the agent answered or did, what was left open, 2-5 sentences",
- "state": "where things stand: done, in progress, untested, what remains. 3-6 sentences",
- "blocker": "what blocks it and how to resolve it, or empty string if nothing is blocked",
- "next": [{"label": "3-6 words", "prompt": "the exact instruction to send this agent, 1-3 sentences, written to the agent, specific enough to act on"}, x3]}
-"next" has EXACTLY 3 distinct options, the most valuable first (the person adds their own as a 4th). If the agent is idle or done:
-propose what to build or fix next in this project, drawn from its roadmap, gaps and what the work just done makes possible
-(next feature, tests, PR, docs, cleanup, a new capability). If it is mid-task: finish or verify it, then the natural follow-up.
-If blocked: a way to unblock, and work that is not blocked. Be concrete to THIS project; never invent facts, files or results.`;
+ "task": "the current job and why, 1-3 sentences",
+ "chat": "the latest exchange: what the person asked, what the agent answered, what was left open, 1-3 sentences",
+ "state": "where things stand: done, in progress, untested, what remains, 2-4 sentences",
+ "blocker": "what blocks it and how to unblock it; "" if nothing does",
+ "next": [{"label": "3-6 words", "prompt": "the exact instruction to send the agent, 1-2 sentences, written to the agent", "why": "one sentence citing the evidence"}]}
+
+Rules for "next" (0 to 3 items, best first; the person can always type their own):
+- If there is an UNANSWERED QUESTION, the items MUST be the answers to that question (one per option it offered, or the
+  likely answers), and nothing else. The prompt is the answer, worded as the person would reply.
+- Every item needs evidence and "why" names it: something the person said they want, a failing or pending check, an open
+  PR waiting to merge, an unfinished task-list item, a step the agent itself said comes next, uncommitted work.
+- Never suggest generic work (add tests, write docs, clean up, refactor) unless the record shows it is missing and matters.
+- Fewer items beat filler. If the job is done and nothing is pending, return [] or one clear follow-up the person asked for.
+- Never invent files, PRs, commands or results. Use only PR numbers, names and facts present in the input.
+
+Writing rules: plain English, short sentences, no markdown, no file paths or code unless the person would recognise them.
+Name what the person knows: PR numbers, feature names, the services and words they used in their prompts. Say times
+relative ("2 h ago", "yesterday"). Do not describe the agent's tooling (reading files, running grep); describe outcomes.`;
+
+const BRIEF_TOOLS_NOTE = `\n\nYou also have read-only tools (Read, Glob, Grep) in the project. Use them sparingly, only when the record leaves
+the state or the right next step unclear (e.g. to check a roadmap or a TODO the person referred to).`;
+
+const BUSY_REBRIEF_MS = 10 * 60_000; // a busy agent is re-briefed at most this often unless its status changed
+
+// The facts the collector read (never the model), trimmed for the page.
+const pageFacts = (f) => ({ todos: f.todos, pr: f.pr, links: f.links, question: f.question, branch: f.branch, ahead: f.ahead, dirty: f.dirty, edited: f.edited.slice(0, 8) });
 
 const sockOk = (p) => /^\/[\w@.+\/-]+\.sock$/.test(p || '');
 
@@ -119,13 +144,15 @@ Never call SendMessage a second time. Reply with nothing else.`);
   // Accepts a message at once (stage "received") and delivers it in the background, so the page can show
   // each stage: received -> forwarding -> delivered -> working (or waiting on you) -> done / failed.
   const stage = (c, m, state) => { m.state = state; (m.at ||= {})[state] = Date.now(); };
-  async function send(id, text) {
+  async function send(id, text, expect = '') {
     text = String(text || '').replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 2000);
     await fresh();
     const s = find(id);
     if (!s || !text) return { ok: false, error: s ? 'empty message' : 'no such agent' };
     const c = chat(id);
     if (c.pending) return { ok: false, error: 'wait for the agent to finish the last message' };
+    // A one-tap move is only for an idle agent; if it changed since the tap, typing would answer an unseen prompt.
+    if (expect && s.status !== expect) return { ok: false, error: `the agent is ${s.status} now, not ${expect}` };
     const m = add(c, 'you', text);
     // An agent in one of our terminals that is stopped at a question gets the text typed into its picker
     // (type the option's number). One outside our terminals reads no new messages until answered.
@@ -156,38 +183,49 @@ Never call SendMessage a second time. Reply with nothing else.`);
     try { return (await askHaiku(SUMMARY_SYSTEM, prompt)).trim().slice(0, 700); } catch { return ''; }
   }
 
-  // The brief at the top of an agent's page: where it stands, the project behind it, any blocker, and
-  // three suggested next moves; refreshed when the transcript has moved on.
+  // The brief at the top of an agent's page: a headline, what it needs from the person, its story, and up to
+  // three grounded next moves; refreshed when the transcript has moved on.
   async function brief(s) {
-    const d = digest(s.sid, 0, 40), p = profile(s.sid) || {};
-    const age = (t) => (t ? `${Math.round((Date.now() / 1000 - t) / 60)} minutes ago` : 'unknown');
-    const prompt = `Agent "${s.name}" (${s.status}) in ${s.cwd}. Started ${age(s.started)}; last activity ${age(s.mtime)}; ${p.prompts || 0} prompts from the person.
-${p.first ? `\nORIGINAL REQUEST (how the session began)\n${p.first}\n` : ''}\nPROJECT\n${await projectContext(s.cwd)}\n\nRECENT ACTIVITY (oldest first)\n${d.text}`;
+    const ctx = await context(s), p = profile(s.sid) || {};
+    const ago = (t) => { if (!t) return 'unknown'; const m = Math.max(0, Math.round((Date.now() / 1000 - t) / 60)); return m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
+    const prompt = `Agent "${s.name}" is ${s.status} in ${s.cwd}. Started ${ago(s.started)}; last activity ${ago(s.mtime)}; ${p.prompts || 0} prompts from the person in total.\n\n${ctx.text}`;
+    const idle = s.status === 'idle' && s.cwd;
     let lastErr;
     for (let i = 0; i < 2; i++) {
       try {
-        // Idle agents get a real look at the project; busy ones are summarised from their transcript alone.
-        const out = await (s.status === 'idle' && s.cwd
-          ? askHaiku(BRIEF_SYSTEM, prompt, 'sonnet', 240_000, { cwd: s.cwd.replace(/^~/, os.homedir()), tools: ['Read', 'Glob', 'Grep'] })
-          : askHaiku(BRIEF_SYSTEM, prompt));
+        const out = await (idle
+          ? askHaiku(BRIEF_SYSTEM + BRIEF_TOOLS_NOTE, prompt, 'sonnet', 240_000, { cwd: s.cwd.replace(/^~/, os.homedir()), tools: ['Read', 'Glob', 'Grep'] })
+          : askHaiku(BRIEF_SYSTEM, prompt, 'sonnet', 150_000));
         const j = JSON.parse(out.slice(out.indexOf('{'), out.lastIndexOf('}') + 1));
-        const next = (Array.isArray(j.next) ? j.next : []).map((n) => ({ label: String(n?.label || '').slice(0, 60), prompt: String(n?.prompt || '').replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 600) }))
+        const clean = (v, n) => String(v || '').replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, n);
+        const next = (Array.isArray(j.next) ? j.next : []).map((n) => ({ label: clean(n?.label, 60), prompt: clean(n?.prompt, 600), why: clean(n?.why, 300) }))
           .filter((n) => n.label && n.prompt).slice(0, 3);
-        if (!next.length && !j.state) throw new Error('empty brief');
+        if (!j.headline && !j.state) throw new Error('empty brief');
         const f = (v, n) => String(v || '').slice(0, n);
         const done = (Array.isArray(j.done) ? j.done : []).map((x) => f(x, 120)).filter(Boolean).slice(0, 4);
-        return { at: Date.now(), about: f(j.about, 600), done, title: f(j.title, 100), project: f(j.project, 500), kind: f(j.kind || 'other', 20), task: f(j.task, 1200), chat: f(j.chat, 1200), text: f(j.state, 1500), blocker: String(j.blocker || '').slice(0, 400), next };
+        const phase = /^(planning|building|testing|review|shipping|blocked|done|idle)$/.test(j.phase) ? j.phase : '';
+        return { at: Date.now(), status: s.status, headline: clean(j.headline, 120), needs: clean(j.needs, 300), phase, story: f(j.story, 900),
+          about: f(j.about, 600), done, title: f(j.title, 100), project: f(j.project, 500), kind: f(j.kind || 'other', 20), task: f(j.task, 1200), chat: f(j.chat, 1200),
+          text: f(j.state, 1500), blocker: String(j.blocker || '').slice(0, 400), next, facts: pageFacts(ctx.facts) };
       } catch (e) { lastErr = e; }
     }
     return { text: '', error: lastErr?.message || 'failed' };
   }
 
+  // Does this session need a new brief? When the transcript moved on, except that a busy agent whose status has not
+  // changed is re-briefed at most every BUSY_REBRIEF_MS. `for: 0` forces one.
+  const stale = (s, b) => {
+    if (b.busy) return false;
+    if (!b.for) return true;
+    if (b.for >= (s.mtime || 0)) return false;
+    return !(s.status === 'busy' && b.status === 'busy' && Date.now() - (b.at || 0) < BUSY_REBRIEF_MS);
+  };
+
   async function refreshSummary(id) {
     if (!find(id)) await fresh();
     const s = find(id), c = chat(id);
-    if (!s || c.summary.busy || (c.summary.for && c.summary.for >= (s.mtime || 0)) || c.pending) return;
-    const d = digest(s.sid);
-    if (!d.count) { c.summary = { text: '', for: s.mtime || 0, busy: false }; return emit(); }
+    if (!s || !stale(s, c.summary) || c.pending) return;
+    if (!s.mtime) { c.summary = { text: '', for: s.mtime || 0, busy: false }; return emit(); }
     c.summary.busy = true; emit();
     const b = await brief(s);
     // keep the old brief if this one failed; retry next time the page is opened
@@ -200,7 +238,8 @@ ${p.first ? `\nORIGINAL REQUEST (how the session began)\n${p.first}\n` : ''}\nPR
     const d = digest(s.sid, p.since);
     if (!d.count || d.text === p.lastDigest) return;
     p.lastDigest = d.text; p.lastNote = Date.now(); p.busy = true;
-    const text = await summarize(c, id, `The person asked agent "${s.name}": "${c.msgs.findLast((m) => m.who === 'you')?.text}"\nSince then:\n${d.text}\n\nIn one short sentence, what is it doing right now?`);
+    const ctx = await context(s, { since: p.since, max: 6000 });
+    const text = await summarize(c, id, `The person asked agent "${s.name}": "${c.msgs.findLast((m) => m.who === 'you')?.text}"\n\nWHAT HAPPENED SINCE\n${ctx.text}\n\nIn one short sentence (at most 20 words), what is it doing right now? Name the concrete thing (the file, PR, check or question), not "working on the task".`);
     p.busy = false;
     if (c.pending === p && text) { add(c, 'progress', text); emit(); }
   }
@@ -211,8 +250,8 @@ ${p.first ? `\nORIGINAL REQUEST (how the session began)\n${p.first}\n` : ''}\nPR
     p.finishing = true;
     let text = why;
     if (!why) {
-      const d = digest(s.sid, p.since);
-      text = (await summarize(c, id, `The person asked agent "${s.name}": "${c.msgs.findLast((m) => m.who === 'you')?.text}"\nWhat it did:\n${d.text}\n\nGive the final outcome: what was done, and anything the person must do next.`)) || s.lastText || 'Done.';
+      const ctx = await context(s, { since: p.since, max: 8000 });
+      text = (await summarize(c, id, `The person asked agent "${s.name}": "${c.msgs.findLast((m) => m.who === 'you')?.text}"\n\nWHAT HAPPENED SINCE\n${ctx.text}\n\nGive the outcome in at most 3 short sentences: what changed (the PR, files or commands that matter and whether they passed), or the answer if it was a question; then exactly what the person must do next, if anything. If the agent asked a question, end with that question.`)) || s.lastText || 'Done.';
     }
     c.msgs = c.msgs.filter((m) => m.who !== 'progress'); // the little progress notes give way to one summary
     add(c, why ? 'note' : 'summary', text);
@@ -264,7 +303,7 @@ ${p.first ? `\nORIGINAL REQUEST (how the session began)\n${p.first}\n` : ''}\nPR
     try {
       const todo = (await fresh()).filter((s) => {
         const c = chat(s.id).summary;
-        return !c.busy && !(c.for && c.for >= (s.mtime || 0)) && !(c.error && Date.now() - (c.failedAt || 0) < 300_000);
+        return stale(s, c) && !(c.error && Date.now() - (c.failedAt || 0) < 300_000);
       });
       const lane = async () => { for (let s; (s = todo.shift());) { await refreshSummary(s.id); const c = chat(s.id).summary; if (c.error) c.failedAt = Date.now(); } };
       await Promise.all([lane(), lane()]);
@@ -272,7 +311,8 @@ ${p.first ? `\nORIGINAL REQUEST (how the session began)\n${p.first}\n` : ''}\nPR
   }
   const scanTimer = setInterval(scan, 45_000);
   scanTimer.unref?.();
-  setTimeout(scan, 2000).unref?.();
+  const firstScan = setTimeout(scan, 2000);
+  firstScan.unref?.();
 
   return {
     send,
@@ -282,11 +322,12 @@ ${p.first ? `\nORIGINAL REQUEST (how the session began)\n${p.first}\n` : ''}\nPR
     // The first suggested move of each given agent, for "keep them going".
     nextMoves(ids) { return ids.map((id) => [id, chats.get(id)?.summary?.next?.[0]?.prompt]).filter(([, p]) => p); },
     scan,
-    stop() { clearInterval(scanTimer); if (timer) clearInterval(timer); },
+    stop() { clearInterval(scanTimer); clearTimeout(firstScan); if (timer) clearInterval(timer); },
     view() {
       const o = {};
       for (const [id, c] of chats) o[id] = { screen: (find(id)?.status === 'waiting' && find(id)?.terminal) ? screen(find(id).terminal) : '', msgs: c.msgs, pending: !!c.pending, summary: c.summary.text, summarizing: c.summary.busy, brief: { title: c.summary.title || '', task: c.summary.task || '', chat: c.summary.chat || '', project: c.summary.project || '', kind: c.summary.kind || '', blocker: c.summary.blocker || '', next: c.summary.next || [],
-        about: c.summary.about || '', done: c.summary.done || [], state: c.summary.text || '', at: c.summary.at || 0, for: c.summary.for || 0 } };
+        about: c.summary.about || '', done: c.summary.done || [], state: c.summary.text || '', at: c.summary.at || 0, for: c.summary.for || 0,
+        headline: c.summary.headline || '', needs: c.summary.needs || '', phase: c.summary.phase || '', story: c.summary.story || '', facts: c.summary.facts || null } };
       for (const s of known) if (o[s.id]) o[s.id].profile = profile(s.sid);
       return o;
     },

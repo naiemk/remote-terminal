@@ -1,27 +1,56 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0b0f14"><title>Claude Manager</title>
+<meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0e1116" media="(prefers-color-scheme: dark)">
+<title>Claude Manager</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="icon.svg"><link rel="stylesheet" href="manager.css"></head><body>
-<header><h1>Claude Manager</h1><button id="deck-btn" class="deckbtn" aria-label="Agent profiles" title="Agent profiles: swipe through what each agent is doing">🃏<b></b></button><span class="pill"><button id="more" aria-label="More">⋯</button><i class="dot off" id="dot"></i><span id="conn">connecting</span></span></header>
 <div id="board">
-<div id="voice"><button id="vnew" title="Only what changed since you last listened">What's new</button><button id="vfull">▶ Play summary</button></div>
+<header class="hdr">
+  <div class="brand"><h1>Claude Manager</h1><span class="live" id="live"><i class="dot off" id="dot"></i><span id="conn">connecting</span></span></div>
+  <div class="hacts">
+    <button id="listen" class="btn secondary" aria-haspopup="true" title="Hear a spoken summary">Listen</button>
+    <button id="deck-btn" class="btn secondary icon deckbtn" aria-label="Agent profiles" title="Agent profiles: swipe through what each agent is doing">🃏<b></b></button>
+    <button id="more" class="btn ghost icon" aria-label="More" aria-haspopup="true">⋯</button>
+  </div>
+  <div id="listen-pop" class="pop" hidden>
+    <button id="vnew" class="mi" title="Only what changed since you last listened"><b>What's new</b><small>Only what changed since you last listened</small></button>
+    <button id="vfull" class="mi"><b>Full summary</b><small>The whole story, every agent</small></button>
+    <p id="vtext" class="vtext" hidden></p>
+  </div>
+  <div id="more-menu" class="pop" hidden>
+    <button class="mi" data-m="refresh"><b>Refresh now</b></button>
+    <button class="mi" data-m="continue_all"><b>Keep all going</b><small>Send each idle agent its top suggested move</small></button>
+    <button class="mi" data-m="run" id="m-run"><b>Stop manager</b></button>
+    <hr>
+    <button class="mi" data-m="inform_agents"><b>Tell agents about web consoles</b></button>
+    <button class="mi" data-m="reload"><b>Reload manager</b><small>Pick up new code</small></button>
+    <button class="mi" id="about"><b>About &amp; version</b></button>
+    <hr>
+    <div class="vlbl" id="vstat"></div>
+    <label class="vlbl">Voice <select id="vpick"></select></label>
+  </div>
+</header>
 <audio id="vaudio" preload="auto" playsinline></audio>
-<p id="vtext" class="blob" hidden></p>
-<div id="bar"></div>
-<div id="more-menu" hidden><button data-m="inform_agents">Tell agents about web consoles</button><button id="about">About &amp; version</button><div class="vlbl" id="vstat"></div><label class="vlbl">Voice <select id="vpick"></select></label><button data-m="reload">Reload manager (pick up new code)</button></div>
-<p id="summary"></p><p id="err" class="err"></p>
-<p id="busy" hidden><i class="spin"></i><span></span></p>
+<section class="overview">
+  <p id="summary" class="clamp2" title="Tap to expand"></p>
+  <p id="busy" class="busy" hidden><i class="spin"></i><span></span></p>
+  <p id="err" class="err"></p>
+</section>
 <main id="ui"></main>
-<div id="log"></div>
-<form id="tellall"><input name="t" placeholder="Tell all idle agents…" autocomplete="off"><button>Send to all</button></form>
-<form id="msg"><input name="t" placeholder="Ask the manager…" autocomplete="off"><button>Send</button></form>
+<section class="mgr">
+  <h2 class="sech">Talk to the manager</h2>
+  <div id="log"></div>
+  <form id="msg" class="composer"><input name="t" placeholder="Ask the manager…" autocomplete="off"><button class="btn primary">Send</button></form>
+  <form id="tellall" class="composer"><input name="t" placeholder="Tell all idle agents…" autocomplete="off"><button class="btn secondary">Send to all</button></form>
+</section>
 </div>
-<dialog id="about-dlg"><h3>Claude Manager</h3><div id="about-body"></div><p><button id="about-close">Close</button></p></dialog>
+<dialog id="about-dlg"><h3>Claude Manager</h3><div id="about-body"></div><p class="dlgacts"><button id="about-close" class="btn secondary">Close</button></p></dialog>
 <section id="agent" hidden></section>
-<div id="deck" hidden role="dialog" aria-label="Agent profiles"><div class="dtop"><button id="deck-close" aria-label="Close">✕</button><span id="deck-count"></span><button id="deck-all" title="Bring back every agent you swiped away">Show all</button></div>
+<div id="deck" hidden role="dialog" aria-label="Agent profiles"><div class="dtop"><button id="deck-close" class="btn ghost icon" aria-label="Close">✕</button><span id="deck-count"></span><button id="deck-all" class="btn ghost" title="Bring back every agent you swiped away">Show all</button></div>
 <div id="deck-stack"></div>
-<div id="deck-acts"><button id="deck-keep" title="Keep it in the deck (←)">← Keep</button><button id="deck-out" title="Done for now: hide until it has news (→)">Done →</button></div></div>
+<div id="deck-acts"><button id="deck-keep" class="btn secondary" title="Keep it in the deck (←)">← Keep</button><button id="deck-out" class="btn primary" title="Done for now: hide until it has news (→)">Done →</button></div></div>
+<div id="toasts" aria-live="polite"></div>
 <script src="agent.js"></script>
 <script src="render.js"></script>
 <script src="deck.js"></script></body></html>

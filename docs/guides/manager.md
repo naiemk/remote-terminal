@@ -5,7 +5,7 @@ A Haiku-backed Claude that watches the other Claude sessions on this computer an
 * **Menu → Manager** starts/stops it and opens the dashboard.
 * It reads `~/.claude/sessions` and transcript tails every 20 seconds without any model. Haiku runs only when something changed (at most every 3 minutes, `MANAGER_MIN_GAP_MS`) or when you message it.
 * The dashboard is reached at `/manager/` on the same address as the app (opening it starts the manager if needed). It also listens on `127.0.0.1:<port + 1>` (`MANAGER_PORT`), which you can publish on its own with `tailscale serve`; console links there need `?app=<app address>` once.
-* Every agent has a mini chat page (**Chat** on its card, `#/a/<id>`): a summary of where it stands, then you send it a message and watch progress notes that collapse into one final summary. Agents started in this server's terminals get the text typed in and have **Open terminal** (top right) and **Stop agent**. Other sessions are messaged through Claude's peer messaging; they can't be opened or stopped from here.
+* Every agent has its own page (tap its card, `#/a/<id>`); see **Agent page** below. Agents started in this server's terminals get the text typed in and have **Open terminal** and **Stop** in the page header. Other sessions are messaged through Claude's peer messaging; they can't be opened or stopped from here.
 * The layout is designed by the manager following `server/manager-skill.md` (it receives per-agent summaries); edit that file to change how the dashboard is composed.
 * The model's layout is a JSON tree limited to a fixed set of components; it is rendered as plain text, never HTML.
 
@@ -21,39 +21,58 @@ The dashboard's **⋯** menu has **Tell agents about web consoles**, which types
 `~/.remote-terminal-server/AGENT_GUIDE.md` into each idle agent running in a Remote Terminal. The guide
 is regenerated from `server/agent-guide.md` at every server start.
 
-## Next moves on the board
+## The board
 
-Every session card shows what the agent is doing, any blocker, and three suggested next moves. Tap one to
-send it to that agent, or type your own instruction in the card's box. Briefs are made in the background
-(about once a minute, and only for agents whose transcript changed), so you do not need to open each chat.
+The header holds the title and a live dot, **Listen** (a popover: **What's new** or **Full summary**, read aloud;
+tap again to stop), the deck button (🃏) and **⋯**. The **⋯** menu has **Refresh now**, **Keep all going** (sends
+each idle agent its top suggested move), **Stop/Start manager**, **Tell agents about web consoles**, **Reload
+manager**, **About & version** and the voice picker.
 
-Cards sit in a grid (two or more columns on a wide screen), sorted so agents waiting on you come first, then
-working, then idle, newest first within each. Each card's subtitle shows the folder, where it runs and how long
-ago it last changed; **Chat ›** in its top-right corner opens the agent's chat. Long summaries are cut to three
-lines; tap one to expand it. The chips above the grid (**all**, **need you**, **working**, **idle**) show counts and
-filter the cards; the choice is remembered per browser.
+Under the header, the manager's overview is cut to two lines; tap it to expand. The cards are grouped into
+**Needs you** (waiting on you, or the brief names something it needs or a blocker), **Working** and **Idle**,
+each with a count, newest first. Each card shows:
 
-- **Keep all going** (top bar) sends each idle agent its top suggested move.
-- **Tell all idle agents…** (bottom box) sends one message to every idle agent. Busy or waiting agents are
-  skipped, because typing into them would mangle their prompt.
-- **⋯ → About & version** shows the running version and the latest one, and whether you are up to date.
+* the name, a status dot and label, the phase (planning, building, testing, review, shipping, blocked, done)
+  and when it was last active;
+* a one-line headline and, if any, a highlighted **Needs you** line;
+* fact chips when known: PR number with its checks (links to the PR), branch, commits not pushed, uncommitted
+  files, and a small to-do progress bar;
+* up to three next moves. Tap one and it is sent after 4 seconds; **Undo** in the toast cancels it. A
+  "Sent:" line then shows on the card until the agent picks it up;
+* a **Message…** box for your own instruction.
+
+Tap anywhere else on a card to open the agent's page. Briefs are made in the background (about once a
+minute, only for agents whose transcript changed), so you do not need to open each agent.
+
+Every action shows a toast (working, done, or the error) and its button shows a spinner while it runs.
+At the bottom, **Talk to the manager** asks the manager a question, and **Send to all** sends one message to
+every idle agent (busy or waiting agents are skipped, because typing into them would mangle their prompt).
+
+## Agent page
+
+A sticky header has back, the name and status, **Open terminal** and **Stop**. Below it: the headline and what
+it needs from you, then **Story** (what happened and why), **Progress** (its to-do checklist), **Changes** (PR,
+branch, files, links, done so far), **Next moves** with the reason for each, and the **Conversation**, always
+shown with the newest at the bottom. Each message you send shows where it is (received, delivered, working,
+done). The box at the bottom sends with **Send** or Cmd/Ctrl+Enter.
 
 ## Agent profiles (the deck)
 
 The card button (🃏) in the header opens one profile card per running agent, like a dating app. Its red badge
 counts the agents with news. Each card shows:
 
-* **Hero:** the agent's name, how long it has run, a one-line title, the folder and its status.
+* **Hero:** the agent's name, how long it has run, its headline, the folder and its status.
+* What it needs from you, and the same fact chips as the board card.
 * **Vital signs, read straight from the transcript with no model involved:**
   * an activity chart for the last 12 hours
   * the mix of tool calls (edit, read, run)
   * when it was last active and last replied
   * how many prompts you sent recently
 * **Story** (scroll the card):
-  * **About:** what the session is for overall
+  * **Story** (or **About** for older briefs): what the session is for and what happened
   * **Started with:** your first request
   * **Done so far** and **Now:** what it is doing at this moment
-  * **Next:** the three suggested moves; tap one to send it
+  * **Next:** the suggested moves with why; tap one to send it (4 seconds to undo)
   * **Last conversation**
 * A line saying when the summary was written, and whether the agent has moved on since.
 
@@ -67,6 +86,10 @@ and how old the summary is, marked *outdated* when the agent has done more since
 
 ## Terminated sessions
 
+Only sessions you started in a Remote Terminal terminal are tracked, under the name you gave that terminal.
+Other Claude sessions on the computer (other apps, background helpers, sub-agents) are never listed. Lists
+saved by older versions, which tracked every session, are cleared once on upgrade.
+
 Claude sessions that ended without being quit (their terminal was stopped, the server restarted, the machine
 rebooted or Claude crashed) are listed under **Terminated sessions** at the bottom of the board (collapsed; tap
 it to open, **Dismiss all** clears the list), with the folder,
@@ -78,6 +101,5 @@ exited by itself with code 0, or when the shell or app that started it is still 
 session whose terminal was killed, or that ended while the server was down, counts as terminated. The list is kept in `~/.remote-terminal-server/sessions.json`
 (the 40 most recent) and is tracked whether or not the manager is running.
 
-Each one keeps the name it was given: the terminal's name if you renamed the terminal, else a name set with
-`/rename`, else its folder. Restart gives the new terminal that name. Sessions with no transcript (the manager's
+Each one keeps the name it was given: the terminal's name, else a name set with `/rename`, else its folder. Restart gives the new terminal that name. Sessions with no transcript (the manager's
 own background `claude -p` helpers) are never listed, since there is nothing to resume.

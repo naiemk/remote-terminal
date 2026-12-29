@@ -1,7 +1,8 @@
 // Claude sessions that were terminated (terminal killed, server restarted, crash, reboot) rather than
-// quit with /exit, so they can be resumed. Every live interactive session in ~/.claude/sessions is
-// remembered in <config>/sessions.json; when one disappears without a quit mark in its transcript it
-// moves to the "ended" list, which survives server restarts. Cheap: small JSON reads and kill(pid, 0).
+// quit, so they can be resumed. Only sessions started inside this server's own terminals are tracked:
+// each is remembered in <config>/sessions.json with its terminal's name; when one disappears without a
+// clean quit it moves to the "ended" list, which survives server restarts. Sessions started anywhere else
+// (other apps, background helpers) are never listed. Cheap: small JSON reads and kill(pid, 0).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,7 +22,8 @@ export function createEnded(file, { terminals = () => [], onChange = () => {} } 
   // done: dead sessions already handled (listed, dismissed or quit), so a leftover session file is not picked up again.
   let db = { live: {}, ended: {}, done: [] };
   try { const d = JSON.parse(fs.readFileSync(file, 'utf8')); db = { live: d.live || {}, ended: d.ended || {}, done: d.done || [] }; } catch {}
-  for (const sid of Object.keys(db.ended)) if (!findTranscript(sid)) delete db.ended[sid]; // listed by an older version
+  for (const sid of Object.keys(db.ended)) if (!findTranscript(sid) || !db.ended[sid].owned) delete db.ended[sid]; // listed by an older version
+  for (const sid of Object.keys(db.live)) if (!db.live[sid].owned) delete db.live[sid]; // older versions tracked every session
   // Entries listed before the last paragraph was kept get it now.
   for (const x of Object.values(db.ended)) if (x.lastPara === undefined) x.lastPara = lastParagraph(x.sid);
   const handled = (sid) => { if (!db.done.includes(sid)) db.done = [...db.done, sid].slice(-200); };
@@ -54,18 +56,20 @@ export function createEnded(file, { terminals = () => [], onChange = () => {} } 
 
   async function scanOnce() {
     let changed = false;
-    const recs = [], terms = terminals().filter((t) => t.pid && String(t.name || '').trim());
+    const recs = [], terms = terminals().filter((t) => t.pid);
     const procs = await parents().catch(() => new Map());
-    const termName = (pid) => String(terms.find((t) => descendsFrom(pid, t.pid, procs))?.name || '').trim();
+    const owner = (pid) => terms.find((t) => descendsFrom(pid, t.pid, procs));
     let files = [];
     try { files = fs.readdirSync(SESSIONS).filter((f) => f.endsWith('.json')); } catch {}
     for (const f of files) {
       let s; try { s = JSON.parse(fs.readFileSync(path.join(SESSIONS, f), 'utf8')); } catch { continue; }
       const sid = String(s.sessionId || '');
       if (s.kind !== 'interactive' || !s.pid || !UUID.test(sid)) continue;
-      const up = alive(s.pid);
-      const name = (up && termName(s.pid)) || givenName(s) || db.live[sid]?.name || path.basename(s.cwd || '');
-      recs.push({ sid, pid: s.pid, ppid: (up && procs.get(s.pid)) || db.live[sid]?.ppid || 0, cwd: s.cwd || '', up, name, started: (s.startedAt || 0) / 1000 });
+      const up = alive(s.pid), term = up ? owner(s.pid) : null;
+      // Only ours: a session running in one of our terminals now, or one we already track from before.
+      if (!term && !db.live[sid]) continue;
+      const name = String(term?.name || '').trim() || givenName(s) || db.live[sid]?.name || path.basename(s.cwd || '');
+      recs.push({ sid, pid: s.pid, ppid: (up && procs.get(s.pid)) || db.live[sid]?.ppid || 0, cwd: s.cwd || '', up, name, started: (s.startedAt || 0) / 1000, owned: true });
     }
     const seen = new Set(recs.filter((r) => r.up).map((r) => r.sid));
     for (const { up, ...rec } of recs) {

@@ -9,8 +9,8 @@ const HOME = path.join(os.homedir(), '.claude');
 const tildify = (p) => (p || '').replace(os.homedir(), '~');
 
 // Never block the event loop on a child process: the terminals' I/O runs on it too.
-const run = (cmd, args, timeout) => new Promise((resolve) => {
-  execFile(cmd, args, { encoding: 'utf8', timeout, maxBuffer: 8 << 20, stdio: ['ignore', 'pipe', 'ignore'] }, (err, out) => resolve(err ? '' : out));
+const run = (cmd, args, timeout, cwd) => new Promise((resolve) => {
+  execFile(cmd, args, { encoding: 'utf8', timeout, cwd, maxBuffer: 8 << 20, stdio: ['ignore', 'pipe', 'ignore'] }, (err, out) => resolve(err ? '' : out));
 });
 
 // One `ps` call gives every process's parent; works on Linux and macOS (there is no /proc on macOS).
@@ -212,6 +212,15 @@ export function diff(prev, cur) {
   return changes;
 }
 
+// The head of the project's README and of its roadmap/todo/CLAUDE.md, whichever exist.
+function projectHeads(dir) {
+  const head = (names, n) => {
+    for (const f of names) { try { return `${f}:\n${fs.readFileSync(path.join(dir, f), 'utf8').slice(0, n)}`; } catch {} }
+    return '';
+  };
+  return [head(['README.md', 'readme.md', 'README'], 900), head(['ROADMAP.md', 'TODO.md', 'docs/roadmap.md', 'PLAN.md', 'STATUS.md', 'CLAUDE.md'], 900)].filter(Boolean);
+}
+
 // What the project in `cwd` is, from its own files: git state plus the head of its README and any
 // roadmap/todo file. Cheap, no LLM; handed to the model so it can see the bigger picture.
 export async function projectContext(cwd) {
@@ -219,17 +228,200 @@ export async function projectContext(cwd) {
   if (!dir || !fs.existsSync(dir)) return '';
   const git = async (...a) => (await run('git', ['-C', dir, ...a], 4000)).trim();
   const [branch, status, log] = await Promise.all([git('rev-parse', '--abbrev-ref', 'HEAD'), git('status', '--short'), git('log', '--oneline', '-8')]);
-  const head = (names, n) => {
-    for (const f of names) { try { return `${f}:\n${fs.readFileSync(path.join(dir, f), 'utf8').slice(0, n)}`; } catch {} }
-    return '';
-  };
   return [
     `branch: ${branch}`,
     `uncommitted:\n${status.split('\n').slice(0, 12).join('\n')}`,
     `recent commits:\n${log}`,
-    head(['README.md', 'readme.md', 'README'], 900),
-    head(['ROADMAP.md', 'TODO.md', 'docs/roadmap.md', 'PLAN.md', 'STATUS.md', 'CLAUDE.md'], 900),
+    ...projectHeads(dir),
   ].filter(Boolean).join('\n\n');
+}
+
+// Read the last `size` bytes of a file without blocking the event loop; whole lines only.
+async function tailAsync(file, size) {
+  const fh = await fs.promises.open(file, 'r');
+  try {
+    const end = (await fh.stat()).size, start = Math.max(0, end - size), buf = Buffer.alloc(end - start);
+    await fh.read(buf, 0, buf.length, start);
+    const lines = buf.toString('utf8').split('\n');
+    if (start) lines.shift();
+    return lines;
+  } finally { await fh.close(); }
+}
+
+const cut = (t, n) => { t = String(t || '').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+const resultText = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((b) => b?.text || '').join('\n') : '');
+// What the person actually typed: not a compaction summary or a background-task notice, and without paste wrappers.
+const personText = (t) => (/^\s*(This session is being continued from a previous conversation|<task-notification>|<local-command|<bash-(input|stdout|stderr)>)/.test(t) ? ''
+  : t.replace(/<\/?pasted_content[^>]*>/g, '').trim());
+const TODO_STATUS = { completed: 'done', in_progress: 'doing', pending: 'todo' };
+
+// Is the agent's last reply asking the person something? A question at the end, or a question followed by a list of options.
+function askedQuestion(text) {
+  const paras = String(text || '').trim().split(/\n\s*\n/).map((x) => x.trim()).filter(Boolean);
+  if (!paras.length) return '';
+  const last = paras[paras.length - 1], prev = paras[paras.length - 2] || '';
+  const isList = (p) => p.split('\n').filter((l) => /^\s*(\d+[.)]|[-*•]|\(?[a-dA-D][.)])\s+/.test(l)).length >= 2;
+  if (/\?\s*\**\s*$/.test(last)) return cut(isList(last) || !prev.endsWith(':') ? last : `${prev}\n${last}`, 400);
+  if (isList(last) && /\?\s*\**:?\s*$/.test(prev)) return cut(`${prev}\n${last}`, 400);
+  if (isList(last) && /\?/.test(last.split('\n')[0])) return cut(last, 400);
+  return '';
+}
+
+// Default branch, commits ahead of it, uncommitted files, diff summary and the branch's recent commits.
+async function gitFacts(dir) {
+  const git = async (...a) => (await run('git', ['-C', dir, ...a], 4000)).trim();
+  const branch = await git('rev-parse', '--abbrev-ref', 'HEAD');
+  if (!branch) return null;
+  let def = (await git('symbolic-ref', '--short', 'refs/remotes/origin/HEAD')).replace(/^origin\//, '');
+  if (!def) def = (await git('rev-parse', '--verify', '--quiet', 'origin/main')) ? 'main' : (await git('rev-parse', '--verify', '--quiet', 'origin/master')) ? 'master' : '';
+  const [ahead, status, stat, log] = await Promise.all([
+    def ? git('rev-list', '--count', `origin/${def}..HEAD`) : '',
+    git('status', '--short'),
+    git('diff', 'HEAD', '--shortstat'),
+    git('log', '-8', '--format=%h %s (%cr)'),
+  ]);
+  const dirty = status.split('\n').filter(Boolean);
+  return { branch, defaultBranch: def, ahead: Number(ahead) || 0, dirty: dirty.length, dirtyFiles: dirty.slice(0, 12).map((l) => l.slice(3)), diffStat: stat, log };
+}
+
+// The open PR for this branch, via gh. Cached per cwd+branch for 2 minutes; any failure is "no PR".
+const prs = new Map();
+async function prFacts(dir, branch, def) {
+  if (!branch || branch === 'HEAD' || branch === def) return null;
+  const key = `${dir}\0${branch}`, hit = prs.get(key);
+  if (hit && Date.now() - hit.at < 120_000) return hit.pr;
+  let pr = null;
+  try {
+    const j = JSON.parse(await run('gh', ['pr', 'view', '--json', 'number,title,state,url,isDraft,reviewDecision,statusCheckRollup'], 6000, dir));
+    const rs = (j.statusCheckRollup || []).map((c) => String(c.conclusion || c.state || c.status || '').toUpperCase());
+    const checks = !rs.length ? 'none'
+      : rs.some((r) => /FAIL|ERROR|TIMED_OUT|CANCELLED|ACTION_REQUIRED|STARTUP_FAILURE/.test(r)) ? 'fail'
+        : rs.some((r) => /PENDING|QUEUED|IN_PROGRESS|WAITING|REQUESTED|EXPECTED|^$/.test(r)) ? 'pending' : 'pass';
+    if (j.number) pr = { number: j.number, title: cut(j.title, 120), state: j.state, url: j.url, draft: !!j.isDraft, review: j.reviewDecision || '', checks };
+  } catch {}
+  prs.set(key, { at: Date.now(), pr });
+  if (prs.size > 50) prs.delete(prs.keys().next().value);
+  return pr;
+}
+
+// Everything a model needs to explain one session to a human, no LLM: the person's own prompts (the real
+// requirements), the agent's last replies (its real state), its task list, files edited and commands run,
+// an unanswered question, git and the branch's PR, and the project's own docs. `since` narrows the
+// transcript part to what happened after that time (for progress notes). Returns { text, facts }; facts are
+// always true because they are read, not generated.
+// Never throws: a malformed transcript must not leave an agent's brief or message stuck as "busy".
+export async function context(s, opts) {
+  try { return await gather(s, opts); } catch (e) {
+    return { text: '', facts: { todos: [], pr: null, links: [], question: '', branch: '', ahead: 0, dirty: 0, edited: [], commands: [] }, error: String(e?.message || e) };
+  }
+}
+
+async function gather(s, { since = 0, max = 14_000 } = {}) {
+  const file = s?.sid && findTranscript(s.sid);
+  const dir = (s?.cwd || '').replace(/^~/, os.homedir());
+  const prompts = [], replies = [], cmds = [], edits = new Map(), tasks = new Map(), creates = new Map(), cmdById = new Map();
+  let todos = null, ask = null, lastKind = '', lastText = '', first = '';
+  if (file) {
+    let lines = [];
+    try { lines = await tailAsync(file, 3_000_000); } catch {}
+    for (const l of lines) {
+      let d; try { d = JSON.parse(l); } catch { continue; }
+      if (d.isSidechain) continue;
+      const t = Date.parse(d.timestamp) || 0, c = d.message?.content, fresh = !since || t >= since;
+      if (d.type === 'assistant' && Array.isArray(c)) {
+        for (const b of c) {
+          if (b.type === 'text' && b.text?.trim()) {
+            if (fresh) replies.push({ ts: d.timestamp, text: b.text.trim() });
+            lastKind = 'text'; lastText = b.text;
+          } else if (b.type === 'tool_use') {
+            const inp = b.input || {};
+            lastKind = 'tool';
+            if (/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(b.name) && fresh) {
+              const f = inp.file_path || inp.notebook_path || '';
+              // scratch files and Claude's own memory are not project work the person would recognise
+              if (f && !/^(\/private)?\/tmp\/|\/\.claude\//.test(f)) { edits.delete(f); edits.set(f, t); }
+            } else if (b.name === 'Bash' && fresh) {
+              const x = { ts: d.timestamp, text: cut(inp.description || inp.command, 160), failed: false };
+              cmds.push(x); cmdById.set(b.id, x);
+            } else if (b.name === 'TodoWrite' && Array.isArray(inp.todos)) {
+              todos = inp.todos.map((x) => ({ text: cut(x.content || x.activeForm, 140), status: TODO_STATUS[x.status] || 'todo' })).filter((x) => x.text);
+            } else if (b.name === 'TaskCreate') creates.set(b.id, cut(inp.subject || inp.description, 140));
+            else if (b.name === 'TaskUpdate') {
+              const k = String(inp.taskId || inp.id || ''), cur = tasks.get(k);
+              if (cur && inp.status === 'deleted') tasks.delete(k);
+              else if (cur) { if (inp.status) cur.status = TODO_STATUS[inp.status] || cur.status; if (inp.subject) cur.text = cut(inp.subject, 140); }
+            } else if (b.name === 'AskUserQuestion') ask = { id: b.id, input: inp };
+          }
+        }
+      } else if (d.type === 'user') {
+        if (Array.isArray(c)) for (const b of c) {
+          if (b.type !== 'tool_result') continue;
+          if (ask && b.tool_use_id === ask.id) ask = null;
+          const x = cmdById.get(b.tool_use_id);
+          if (x && b.is_error) x.failed = true;
+          if (creates.has(b.tool_use_id)) {
+            const n = resultText(b.content).match(/#(\d+)/)?.[1] || `n${tasks.size + 1}`;
+            tasks.set(n, { text: creates.get(b.tool_use_id), status: 'todo' });
+            creates.delete(b.tool_use_id);
+          }
+        }
+        const txt = d.isCompactSummary ? '' : personText(userText(c));
+        if (txt) {
+          first ||= txt;
+          if (fresh) prompts.push({ ts: d.timestamp, text: txt });
+          lastKind = 'prompt'; ask = null;
+        }
+      }
+    }
+  }
+  if (!todos && tasks.size) todos = [...tasks.values()].filter((x) => x.text);
+  let question = '';
+  if (ask) {
+    const q = ask.input.questions?.[0] || ask.input;
+    question = cut(`${q.question || ''}${Array.isArray(q.options) ? ` Options: ${q.options.map((o) => o?.label || o).join(' / ')}` : ''}`, 400);
+  } else if (lastKind === 'text' && s?.status !== 'busy') question = askedQuestion(lastText);
+
+  // Git for the cwd, or, when the cwd is not a repo (a folder of repos or worktrees), for the repo of the newest edited file in it.
+  let g = null, gitDir = dir;
+  if (dir && fs.existsSync(dir)) {
+    const cands = [dir, ...[...edits.keys()].reverse().filter((f) => f.startsWith(`${dir}/`)).map((f) => path.dirname(f))];
+    for (const c of [...new Set(cands)].slice(0, 4)) { if (fs.existsSync(c) && (g = await gitFacts(c))) { gitDir = c; break; } }
+  }
+  const pr = g ? await prFacts(gitDir, g.branch, g.defaultBranch) : null;
+  const links = [...new Set(replies.slice(-6).flatMap((r) => r.text.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g) || []))].slice(0, 5);
+  const edited = [...edits.keys()].reverse().slice(0, 15).map(tildify);
+  const facts = {
+    todos: (todos || []).slice(0, 20), pr, links, question,
+    branch: g?.branch || '', defaultBranch: g?.defaultBranch || '', ahead: g?.ahead || 0, dirty: g?.dirty || 0,
+    edited, commands: cmds.slice(-10).reverse().map((x) => x.text + (x.failed ? ' (failed)' : '')),
+  };
+
+  const sect = (title, body) => (body && body.trim() ? `${title}\n${body.trim()}` : '');
+  // The newest prompts first, up to ~5k chars, so a long session's chatter cannot push git and the replies out.
+  const shownPrompts = [];
+  for (let i = prompts.length - 1, n = 0; i >= 0 && shownPrompts.length < 15 && n < 5000; i--) { shownPrompts.unshift(prompts[i]); n += Math.min(prompts[i].text.length, 600); }
+  const parts = [
+    !since && first && !shownPrompts.some((p) => p.text === first) ? sect('HOW THE SESSION BEGAN', cut(first, 600)) : '',
+    sect(since ? "THE PERSON'S PROMPTS IN THIS WINDOW (oldest first)" : "THE PERSON'S PROMPTS (oldest first; these are the real requirements)", shownPrompts.map((p) => `${when(p.ts)}${cut(p.text, 600)}`).join('\n---\n')),
+    sect("THE AGENT'S LAST REPLIES (oldest first; the last one is its current state)", replies.slice(-3).map((r) => `${when(r.ts)}${cut(r.text, 1500)}`).join('\n---\n')),
+    question ? sect('UNANSWERED QUESTION TO THE PERSON', question) : '',
+    facts.todos.length ? sect('TASK LIST', facts.todos.map((x) => `[${x.status}] ${x.text}`).join('\n')) : '',
+    sect('FILES EDITED (newest first)', edited.join('\n')),
+    sect('COMMANDS RUN (newest first)', facts.commands.join('\n')),
+    g ? sect('GIT', [
+      gitDir !== dir && `repo ${tildify(gitDir)}`,
+      `${g.branch === 'HEAD' ? 'detached HEAD' : `branch ${g.branch}`}${g.defaultBranch ? `, ${g.ahead} commit(s) ahead of origin/${g.defaultBranch}` : ''}`,
+      `uncommitted: ${g.dirty} file(s)${g.dirtyFiles.length ? `: ${g.dirtyFiles.join(', ')}` : ''}`,
+      g.diffStat && `diff: ${g.diffStat}`,
+      g.log && `recent commits:\n${g.log}`,
+    ].filter(Boolean).join('\n')) : '',
+    sect('PULL REQUEST FOR THIS BRANCH', pr ? `#${pr.number} "${pr.title}" ${pr.draft ? 'draft' : pr.state}, checks ${pr.checks}${pr.review ? `, review ${pr.review}` : ''} ${pr.url}` : g && g.branch !== g.defaultBranch ? 'none found' : ''),
+    links.length ? sect('PR LINKS IN ITS REPLIES', links.join('\n')) : '',
+    ...(since || !dir || !fs.existsSync(dir) ? [] : projectHeads(dir).map((h) => sect('PROJECT FILE', h))),
+  ].filter(Boolean);
+  let text = parts.join('\n\n');
+  if (text.length > max) text = `${text.slice(0, max - 1)}…`;
+  return { text, facts };
 }
 
 // Did the person leave this session on purpose? `/exit` (or `/quit`) leaves its command in the transcript;
