@@ -322,6 +322,8 @@ Never call SendMessage a second time. Reply with nothing else.`);
     // The first suggested move of each given agent, for "keep them going".
     nextMoves(ids) { return ids.map((id) => [id, chats.get(id)?.summary?.next?.[0]?.prompt]).filter(([, p]) => p); },
     scan,
+    // This server's terminals as { pid, name }, for the recovery list (see manager-http.js).
+    terminals: () => [...instances.values()].map((x) => ({ pid: x.pty.pid, name: x.name || '' })),
     stop() { clearInterval(scanTimer); clearTimeout(firstScan); if (timer) clearInterval(timer); },
     view() {
       const o = {};

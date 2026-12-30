@@ -4,6 +4,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createVoice } from './voice.js';
 import { createTts, ensure as ensureVoice, setVoice, status as voiceStatus } from './tts.js';
 
@@ -13,8 +14,31 @@ export function createManagerServer({ manager, agents, killTerminal, guide, dir,
   const clients = new Set();
   const tts = createTts();
   const voice = createVoice({ manager, agents, emit: () => broadcast(), clip: (t) => tts.clip(t) });
+  // A server started before ended.js tracked only our own terminals still runs the copy it loaded at startup
+  // (ended.js is not hot-reloaded), which lists every terminated session. Until that server restarts, run the
+  // current ended.js here, beside this file (so it uses this load's fleet.js), keeping its list in
+  // recovery.json: the list is right without closing any terminal. A newer server passes ended.owned.
+  let recovery = ended, recTimer = null, closed = false;
+  if (!ended.owned && agents.terminals && guide) {
+    try {
+      const here = path.dirname(fileURLToPath(import.meta.url)), copy = path.join(here, 'ended.js');
+      fs.copyFileSync(path.join(here, '..', '..', 'ended.js'), copy);
+      import(pathToFileURL(copy).href).then(({ createEnded }) => {
+        if (closed) return;
+        const own = createEnded(path.join(path.dirname(guide), 'recovery.json'), { terminals: agents.terminals, onChange: () => broadcast() });
+        recovery = {
+          list: own.list,
+          restart: (sid) => { const r = ended.restart(sid); if (r?.ok) own.dismiss(sid); return r; },
+          dismiss: (sid) => { const a = own.dismiss(sid); ended.dismiss(sid); return a; },
+        };
+        own.scan().catch(() => {});
+        recTimer = setInterval(() => own.scan().catch(() => {}), 10_000); recTimer.unref?.();
+        broadcast();
+      }).catch((e) => console.error(`Manager: recovery list: ${e.message}`));
+    } catch (e) { console.error(`Manager: recovery list: ${e.message}`); }
+  }
   const ev = (res, e) => res.write(`data: ${JSON.stringify(e)}\n\n`);
-  const view = () => ({ running: manager.isRunning(), fleet: manager.fleet(), summary: manager.state.summary, ui: manager.state.ui, error: manager.state.error, runs: manager.state.usage.runs, busy: manager.state.busy, log: manager.state.log, agents: agents.view(), voice: voiceStatus(), ended: ended.list(), talk: voice.talkView() });
+  const view = () => ({ running: manager.isRunning(), fleet: manager.fleet(), summary: manager.state.summary, ui: manager.state.ui, error: manager.state.error, runs: manager.state.usage.runs, busy: manager.state.busy, log: manager.state.log, agents: agents.view(), voice: voiceStatus(), ended: recovery.list(), talk: voice.talkView() });
 
   const broadcast = () => { const s = view(); for (const r of clients) ev(r, { type: 'STATE_SNAPSHOT', snapshot: s }); };
 
@@ -66,8 +90,8 @@ export function createManagerServer({ manager, agents, killTerminal, guide, dir,
       else if (b.action === 'voice_install') { ensureVoice((m) => console.log(m)); }
       else if (b.action === 'talk') result = voice.talk(b.text);
       else if (b.action === 'voice') { result = await voice.speak(b.args?.since); if (result.ok) result.audio = await tts.clip(result.text); }
-      else if (b.action === 'restart_session') { result = ended.restart(String(b.args?.sid || '')); manager.poll(); }
-      else if (b.action === 'dismiss_session') result = ended.dismiss(String(b.args?.sid || '')) ? { ok: true } : { ok: false, error: 'no such ended session' };
+      else if (b.action === 'restart_session') { result = recovery.restart(String(b.args?.sid || '')); manager.poll(); }
+      else if (b.action === 'dismiss_session') result = recovery.dismiss(String(b.args?.sid || '')) ? { ok: true } : { ok: false, error: 'no such ended session' };
       else if (b.action === 'agent_open') agents.open(String(b.args?.id || ''));
       else if (b.action === 'kill') result = killTerminal(t) ? { ok: true } : { ok: false, error: 'not a terminal of this server' };
       else if (b.action === 'inform_agents') {
@@ -95,6 +119,6 @@ export function createManagerServer({ manager, agents, killTerminal, guide, dir,
   return {
     broadcast,
     listen: () => new Promise((resolve) => { server.once('listening', resolve); server.once('error', resolve); server.listen(port, '127.0.0.1'); }),
-    close: () => new Promise((resolve) => { voice.stop(); for (const r of clients) r.end(); clients.clear(); server.close(resolve); server.closeAllConnections?.(); }),
+    close: () => new Promise((resolve) => { closed = true; clearInterval(recTimer); voice.stop(); for (const r of clients) r.end(); clients.clear(); server.close(resolve); server.closeAllConnections?.(); }),
   };
 }
