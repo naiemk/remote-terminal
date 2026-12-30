@@ -197,6 +197,7 @@ function agentCard(s) {
   if (a.summarizing) meta.append(el('span', 'when upd', 'updating…'));
   head.append(meta);
   c.append(head, el('div', 'hl', headline(s)));
+  if (b.why) c.append(el('div', 'why', b.why));
   const nd = needsOf(id); if (nd) { const n = el('div', 'needs'); n.append(el('b', '', 'Needs you'), el('span', '', nd)); c.append(n); }
   const fc = factChips(id); if (fc) c.append(fc);
   c.append(nextBox(id));

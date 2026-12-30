@@ -34,7 +34,8 @@ each with a count, newest first. Each card shows:
 
 * the name, a status dot and label, the phase (planning, building, testing, review, shipping, blocked, done)
   and when it was last active;
-* a one-line headline and, if any, a highlighted **Needs you** line;
+* a one-line headline, a muted **why** line under it (the problem this work solves, so you remember why a PR or
+  merge exists) and, if any, a highlighted **Needs you** line;
 * fact chips when known: PR number with its checks (links to the PR), branch, commits not pushed, uncommitted
   files, and a small to-do progress bar;
 * up to three next moves. Tap one and it is sent after 4 seconds; **Undo** in the toast cancels it. A
@@ -61,7 +62,7 @@ done). The box at the bottom sends with **Send** or Cmd/Ctrl+Enter.
 The card button (🃏) in the header opens one profile card per running agent, like a dating app. Its red badge
 counts the agents with news. Each card shows:
 
-* **Hero:** the agent's name, how long it has run, its headline, the folder and its status.
+* **Hero:** the agent's name, how long it has run, its headline and why line, the folder and its status.
 * What it needs from you, and the same fact chips as the board card.
 * **Vital signs, read straight from the transcript with no model involved:**
   * an activity chart for the last 12 hours

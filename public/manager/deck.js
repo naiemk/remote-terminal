@@ -79,7 +79,7 @@
     const pic = el('div', 'dpic', KIND[b.kind] || KIND.other);
     const who = el('div', 'dwho');
     const nm = el('div', 'dname'); nm.append(el('span', '', s.name), el('span', 'dage', s.started ? dur(Date.now() / 1000 - s.started) : ''));
-    who.append(nm, el('div', 'dtag', b.headline || b.title || 'Reading the session…'), el('div', 'dloc', `${s.cwd} · ${s.terminal ? 'Remote Terminal' : 'outside Remote Terminal'}`));
+    who.append(nm, el('div', 'dtag', b.headline || b.title || 'Reading the session…'), ...(b.why ? [el('div', 'dwhy', b.why)] : []), el('div', 'dloc', `${s.cwd} · ${s.terminal ? 'Remote Terminal' : 'outside Remote Terminal'}`));
     const st = statusEl(s); st.classList.add('dbadge');
     hero.append(pic, st, who);
     e.append(hero);
