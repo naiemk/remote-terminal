@@ -84,6 +84,17 @@ Summaries are written from timestamped activity plus the session's first request
 happening now rather than old finished work. Board cards show when the agent was last active (from the transcript)
 and how old the summary is, marked *outdated* when the agent has done more since.
 
+## Talk to your agents
+
+The round mic button at the bottom right (or `/` on a keyboard) opens a conversation with the manager. Dictate into the box with Wispr Flow or your phone's dictation, then press Enter or Send. The box clears and keeps focus, so you can keep talking.
+
+- The manager answers from what it knows about the fleet: status, PRs, what each agent is waiting on.
+- If it can't tell which agent you mean, it asks you.
+- If the answer needs an agent, the manager sends your question to it. An idle agent gets it at once. A busy one gets it when it next goes idle; the manager gives up after 15 minutes. It never types into an agent that is waiting for you, and tells you what that agent is waiting on instead.
+- When the agent finishes, its reply is shortened into speech and added to the conversation.
+
+Answers are read aloud once each, with the server voice when there is one. Sending a message or tapping ■ stops speech, and 🔊 mutes it on this device. The conversation is kept on the server (the last 20 turns), so it survives a reload and is the same on every device. Shift+Enter adds a new line and Esc closes.
+
 ## Terminated sessions
 
 Only sessions you started in a Remote Terminal terminal are tracked, under the name you gave that terminal.
