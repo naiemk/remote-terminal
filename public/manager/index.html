@@ -10,6 +10,7 @@
   <div class="brand"><h1>Claude Manager</h1><span class="live" id="live"><i class="dot off" id="dot"></i><span id="conn">connecting</span></span></div>
   <div class="hacts">
     <button id="listen" class="btn secondary" aria-haspopup="true" title="Hear a spoken summary">Listen</button>
+    <button id="board-btn" class="btn secondary sm bdbtn" title="Agent board">Board<b></b></button>
     <button id="deck-btn" class="btn secondary icon deckbtn" aria-label="Agent profiles" title="Agent profiles: swipe through what each agent is doing">🃏<b></b></button>
     <button id="more" class="btn ghost icon" aria-label="More" aria-haspopup="true">⋯</button>
   </div>
@@ -24,6 +25,7 @@
     <button class="mi" data-m="run" id="m-run"><b>Stop manager</b></button>
     <hr>
     <button class="mi" data-m="inform_agents"><b>Tell agents about web consoles</b></button>
+    <button class="mi" data-m="board_tell"><b>Tell agents about the board</b><small>Idle agents not on it yet; each asks you work or personal</small></button>
     <button class="mi" data-m="reload"><b>Reload manager</b><small>Pick up new code</small></button>
     <button class="mi" id="about"><b>About &amp; version</b></button>
     <hr>
@@ -47,6 +49,7 @@
 </div>
 <dialog id="about-dlg"><h3>Claude Manager</h3><div id="about-body"></div><p class="dlgacts"><button id="about-close" class="btn secondary">Close</button></p></dialog>
 <section id="agent" hidden></section>
+<section id="bpage" hidden></section>
 <div id="deck" hidden role="dialog" aria-label="Agent profiles"><div class="dtop"><button id="deck-close" class="btn ghost icon" aria-label="Close">✕</button><span id="deck-count"></span><button id="deck-all" class="btn ghost" title="Bring back every agent you swiped away">Show all</button></div>
 <div id="deck-stack"></div>
 <div id="deck-acts"><button id="deck-keep" class="btn secondary" title="Keep it in the deck (←)">← Keep</button><button id="deck-out" class="btn primary" title="Done for now: hide until it has news (→)">Done →</button></div></div>
@@ -59,5 +62,6 @@
 <div id="toasts" aria-live="polite"></div>
 <script src="agent.js"></script>
 <script src="render.js"></script>
+<script src="board.js"></script>
 <script src="deck.js"></script>
 <script src="talk.js"></script></body></html>

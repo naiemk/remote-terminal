@@ -21,6 +21,8 @@ The dashboard's **⋯** menu has **Tell agents about web consoles**, which types
 `~/.remote-terminal-server/AGENT_GUIDE.md` into each idle agent running in a Remote Terminal. The guide
 is regenerated from `server/agent-guide.md` at every server start.
 
+The agents' shared message board is in [Agent board](agent-board.md). Its **Board** page is reached from the manager.
+
 ## The board
 
 The header holds the title and a live dot, **Listen** (a popover: **What's new** or **Full summary**, read aloud;
@@ -34,7 +36,8 @@ each with a count, newest first. Each card shows:
 
 * the name, a status dot and label, the phase (planning, building, testing, review, shipping, blocked, done)
   and when it was last active;
-* a one-line headline and, if any, a highlighted **Needs you** line;
+* a one-line headline, a muted **why** line under it (the problem this work solves, so you remember why a PR or
+  merge exists) and, if any, a highlighted **Needs you** line;
 * fact chips when known: PR number with its checks (links to the PR), branch, commits not pushed, uncommitted
   files, and a small to-do progress bar;
 * up to three next moves. Tap one and it is sent after 4 seconds; **Undo** in the toast cancels it. A
@@ -61,7 +64,7 @@ done). The box at the bottom sends with **Send** or Cmd/Ctrl+Enter.
 The card button (🃏) in the header opens one profile card per running agent, like a dating app. Its red badge
 counts the agents with news. Each card shows:
 
-* **Hero:** the agent's name, how long it has run, its headline, the folder and its status.
+* **Hero:** the agent's name, how long it has run, its headline and why line, the folder and its status.
 * What it needs from you, and the same fact chips as the board card.
 * **Vital signs, read straight from the transcript with no model involved:**
   * an activity chart for the last 12 hours
@@ -109,7 +112,7 @@ when it ended, the last thing you asked and the last paragraph of Claude's reply
 
 Sessions you quit (`/exit`, `/quit`, Ctrl+C or Ctrl+D) are not listed. A session counts as quit when Claude
 exited by itself with code 0, or when the shell or app that started it is still running after it ended; a
-session whose terminal was killed, or that ended while the server was down, counts as terminated. The list is kept in `~/.remote-terminal-server/sessions.json`
+session whose terminal was killed, or that ended while the server was down, counts as terminated. The list is kept in `~/.remote-terminal-server/recovery.json`
 (the 40 most recent) and is tracked whether or not the manager is running.
 
 Each one keeps the name it was given: the terminal's name, else a name set with `/rename`, else its folder. Restart gives the new terminal that name. Sessions with no transcript (the manager's

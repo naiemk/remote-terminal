@@ -4,7 +4,11 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import os from 'node:os';
+import { execFile } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createVoice } from './voice.js';
+import { askHaiku } from './haiku.js';
 import { createTts, ensure as ensureVoice, setVoice, status as voiceStatus } from './tts.js';
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
@@ -12,9 +16,54 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 export function createManagerServer({ manager, agents, killTerminal, guide, dir, port, checkRequest, sendTo, readBody, reload, about, ended = { list: () => [], restart: () => ({ ok: false, error: 'unavailable' }), dismiss: () => false } }) {
   const clients = new Set();
   const tts = createTts();
-  const voice = createVoice({ manager, agents, emit: () => broadcast(), clip: (t) => tts.clip(t) });
+  let board = null;
+  const voice = createVoice({ manager, agents, emit: () => broadcast(), clip: (t) => tts.clip(t), board: () => board?.context() });
+  // A server started before ended.js tracked only our own terminals still runs the copy it loaded at startup
+  // (ended.js is not hot-reloaded), which lists every terminated session. Until that server restarts, run the
+  // current ended.js here, beside this file (so it uses this load's fleet.js), keeping its list in
+  // recovery.json: the list is right without closing any terminal. A newer server passes ended.owned.
+  let recovery = ended, recTimer = null, closed = false;
+  if (!ended.owned && agents.terminals && guide) {
+    try {
+      const here = path.dirname(fileURLToPath(import.meta.url)), copy = path.join(here, 'ended.js');
+      fs.copyFileSync(path.join(here, '..', '..', 'ended.js'), copy);
+      import(pathToFileURL(copy).href).then(({ createEnded }) => {
+        if (closed) return;
+        const own = createEnded(path.join(path.dirname(guide), 'recovery.json'), { terminals: agents.terminals, onChange: () => broadcast() });
+        recovery = {
+          list: own.list,
+          restart: (sid) => { const r = ended.restart(sid); if (r?.ok) own.dismiss(sid); return r; },
+          dismiss: (sid) => { const a = own.dismiss(sid); ended.dismiss(sid); return a; },
+        };
+        own.scan().catch(() => {});
+        recTimer = setInterval(() => own.scan().catch(() => {}), 10_000); recTimer.unref?.();
+        broadcast();
+      }).catch((e) => console.error(`Manager: recovery list: ${e.message}`));
+    } catch (e) { console.error(`Manager: recovery list: ${e.message}`); }
+  }
+  // The agent board (board.js). board.js is not in the hot-reload list of a server started before it existed, so
+  // it is copied here from the install when missing, as ended.js is above.
+  const CONF = guide ? path.dirname(guide) : path.join(os.homedir(), '.remote-terminal-server');
+  try {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    for (const f of ['board.js', 'board-cli.mjs', 'board-skill.md']) {
+      if (!fs.existsSync(path.join(here, f))) fs.copyFileSync(path.join(here, '..', '..', f), path.join(here, f));
+    }
+    installBoard(here, CONF, port);
+    import(pathToFileURL(path.join(here, 'board.js')).href).then(({ createBoard }) => {
+      if (closed) return;
+      board = createBoard({
+        dir: CONF, cli: path.join(CONF, 'bin', 'board'),
+        sessions: () => manager.fleet().sessions, briefs: () => agents.view(), terminals: () => agents.terminals?.() || [],
+        ancestors: (pid) => new Promise((resolve) => execFile('ps', ['-o', 'ppid=', '-p', String(pid)], { timeout: 2000 }, (e, out) => resolve(e ? 0 : Number(String(out).trim()) || 0))),
+        sendTo, emit: () => broadcast(), ask: (sys, prompt) => askHaiku(sys, prompt, 'sonnet', 90_000),
+        shareUrl: async () => { const { detect } = await import(pathToFileURL(path.join(here, '..', '..', 'tailscale.js')).href); const t = await detect(Number(process.env.PORT) || port - 1); return t?.dnsName ? `https://${t.dnsName}/manager` : ''; },
+      });
+      broadcast();
+    }).catch((e) => console.error(`Manager: agent board: ${e.message}`));
+  } catch (e) { console.error(`Manager: agent board: ${e.message}`); }
   const ev = (res, e) => res.write(`data: ${JSON.stringify(e)}\n\n`);
-  const view = () => ({ running: manager.isRunning(), fleet: manager.fleet(), summary: manager.state.summary, ui: manager.state.ui, error: manager.state.error, runs: manager.state.usage.runs, busy: manager.state.busy, log: manager.state.log, agents: agents.view(), voice: voiceStatus(), ended: ended.list(), talk: voice.talkView() });
+  const view = () => ({ running: manager.isRunning(), fleet: manager.fleet(), summary: manager.state.summary, ui: manager.state.ui, error: manager.state.error, runs: manager.state.usage.runs, busy: manager.state.busy, log: manager.state.log, agents: agents.view(), voice: voiceStatus(), ended: recovery.list(), talk: voice.talkView(), board: board?.view() });
 
   const broadcast = () => { const s = view(); for (const r of clients) ev(r, { type: 'STATE_SNAPSHOT', snapshot: s }); };
 
@@ -33,6 +82,27 @@ export function createManagerServer({ manager, agents, killTerminal, guide, dir,
       req.on('close', () => { clients.delete(res); clearInterval(ping); });
       return;
     }
+    if (url.pathname.startsWith('/board/')) {
+      const json = (code, j) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(j)); };
+      if (url.pathname === '/board/skill.md' && req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'text/markdown; charset=utf-8' });
+        return res.end(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'board-skill.md'), 'utf8'));
+      }
+      if (!board) return json(503, { ok: false, error: 'the board is starting; try again', text: 'The board is starting; try again in a few seconds.' });
+      if (url.pathname.startsWith('/board/hub/')) return board.handleHub(req, res, url, readBody);
+      if (url.pathname === '/board/cli' && post) {
+        // Only from this machine, straight to this port: not through tailscale serve (whose Host is the .ts.net name).
+        const h = String(req.headers.host || '').replace(/:\d+$/, '');
+        if (!['127.0.0.1', 'localhost', '[::1]'].includes(h) || req.headers['x-forwarded-host'] || req.headers['tailscale-user-login']) return json(403, { ok: false, text: 'the board CLI only works on this machine' });
+        let b = {}; try { b = JSON.parse(await readBody(req, 64 * 1024)); } catch { return json(400, { ok: false, text: 'bad request' }); }
+        // Which process is calling comes from the socket, not from what the client says (so no agent can claim
+        // to be another): the other end of this TCP connection, found with lsof. Without it, only --as works.
+        const caller = await peerPid(req.socket.remotePort);
+        b.pids = caller ? [caller] : [];
+        try { return json(200, await board.cliCall(b)); } catch (e) { return json(500, { ok: false, text: e.message }); }
+      }
+      return json(404, { error: 'not found' });
+    }
     if (url.pathname === '/api/about') {
       let a; try { a = await about(); } catch (e) { a = { error: e.message }; }
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -40,7 +110,7 @@ export function createManagerServer({ manager, agents, killTerminal, guide, dir,
     }
     if (req.method === 'GET' && url.pathname.startsWith('/api/tts/')) return tts.serve(req, res, path.basename(url.pathname));
     if (post && url.pathname === '/api/act') {
-      let b = {}; try { b = JSON.parse(await readBody(req)); } catch {}
+      let b = {}; try { b = JSON.parse(await readBody(req, 32 * 1024)); } catch {}
       const t = String(b.args?.terminal || '');
       const text = String(b.text || '').replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 2000);
       let result = { ok: true };
@@ -66,8 +136,9 @@ export function createManagerServer({ manager, agents, killTerminal, guide, dir,
       else if (b.action === 'voice_install') { ensureVoice((m) => console.log(m)); }
       else if (b.action === 'talk') result = voice.talk(b.text);
       else if (b.action === 'voice') { result = await voice.speak(b.args?.since); if (result.ok) result.audio = await tts.clip(result.text); }
-      else if (b.action === 'restart_session') { result = ended.restart(String(b.args?.sid || '')); manager.poll(); }
-      else if (b.action === 'dismiss_session') result = ended.dismiss(String(b.args?.sid || '')) ? { ok: true } : { ok: false, error: 'no such ended session' };
+      else if (b.action === 'restart_session') { result = recovery.restart(String(b.args?.sid || '')); manager.poll(); }
+      else if (b.action === 'dismiss_session') result = recovery.dismiss(String(b.args?.sid || '')) ? { ok: true } : { ok: false, error: 'no such ended session' };
+      else if (String(b.action || '').startsWith('board_')) result = board ? (await board.act(b.action, b.args || {}, String(b.text || ''))) || { ok: false, error: 'unknown action' } : { ok: false, error: 'the board is starting; try again' };
       else if (b.action === 'agent_open') agents.open(String(b.args?.id || ''));
       else if (b.action === 'kill') result = killTerminal(t) ? { ok: true } : { ok: false, error: 'not a terminal of this server' };
       else if (b.action === 'inform_agents') {
@@ -95,6 +166,31 @@ export function createManagerServer({ manager, agents, killTerminal, guide, dir,
   return {
     broadcast,
     listen: () => new Promise((resolve) => { server.once('listening', resolve); server.once('error', resolve); server.listen(port, '127.0.0.1'); }),
-    close: () => new Promise((resolve) => { voice.stop(); for (const r of clients) r.end(); clients.clear(); server.close(resolve); server.closeAllConnections?.(); }),
+    close: () => new Promise((resolve) => { closed = true; clearInterval(recTimer); voice.stop(); board?.stop(); for (const r of clients) r.end(); clients.clear(); server.close(resolve); server.closeAllConnections?.(); }),
   };
+}
+
+// The pid of the local process on the other end of a TCP connection to us (its local port is `port`), or 0.
+function peerPid(port) {
+  return new Promise((resolve) => execFile('lsof', ['-nP', `-iTCP:${Number(port)}`, '-sTCP:ESTABLISHED', '-Fp'], { timeout: 3000 }, (e, out) => {
+    const pids = String(out || '').split('\n').filter((l) => l.startsWith('p')).map((l) => Number(l.slice(1))).filter((p) => p > 1 && p !== process.pid);
+    resolve(pids.length === 1 ? pids[0] : 0);
+  }));
+}
+
+// Puts the board CLI at <conf>/bin/board (with this machine's manager port), the guide at <conf>/BOARD.md, and the
+// agent-board skill in ~/.claude/skills (only if missing or ours, so a person's own edits are kept).
+function installBoard(here, conf, port) {
+  const bin = path.join(conf, 'bin', 'board');
+  fs.mkdirSync(path.dirname(bin), { recursive: true });
+  const cli = fs.readFileSync(path.join(here, 'board-cli.mjs'), 'utf8').replace('process.env.MANAGER_PORT || 12701', `process.env.MANAGER_PORT || ${Number(port) || 12701}`);
+  if ((() => { try { return fs.readFileSync(bin, 'utf8'); } catch { return ''; } })() !== cli) { fs.writeFileSync(bin, cli); fs.chmodSync(bin, 0o755); }
+  const skill = fs.readFileSync(path.join(here, 'board-skill.md'), 'utf8');
+  fs.writeFileSync(path.join(conf, 'BOARD.md'), skill);
+  const dst = path.join(os.homedir(), '.claude', 'skills', 'agent-board', 'SKILL.md');
+  let cur = null; try { cur = fs.readFileSync(dst, 'utf8'); } catch {}
+  if (cur === null || (cur !== skill && cur.includes('<!-- remote-terminal agent-board skill -->'))) {
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.writeFileSync(dst, skill);
+  }
 }

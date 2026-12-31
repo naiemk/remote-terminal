@@ -17,7 +17,10 @@ const MAX_MSGS = 60;
 const SUMMARY_SYSTEM = `You report on a Claude Code agent to the person who gave it a job; they read on a phone.
 Plain text, no markdown, short sentences. Be concrete: name the PR number, the feature, the files or commands that matter
 and whether they passed or failed, or the answer it found. If the person must do something (answer a question, approve,
-merge, log in, test), say exactly what. Never invent anything: if the record does not show it, do not say it.`;
+merge, log in, test), say exactly what. Never invent anything: if the record does not show it, do not say it.
+Give the reason, not just the action: the person has forgotten why. When you mention a PR, a merge, a deploy or a change, add
+in a few words what it is for, meaning the problem it solves in the person's own terms (e.g. "PR #34 is ready to merge: it
+keeps the recovery list to our own terminals without a restart"), never just "merge PR #34".`;
 
 // Haiku words its result differently each time ("DELIVERED", "The message was delivered...", "sent"),
 // so judge by meaning: a clear failure word loses, otherwise a delivery word wins.
@@ -37,6 +40,7 @@ the project's docs. Lines start with their age ("[3h ago]"). Old work that was f
 
 Reply with ONE JSON object and nothing else:
 {"headline": "<=90 chars: what is going on RIGHT NOW, from the person's side. E.g. "Waiting for you to choose how to fix the alert", "PR #1043 is open; checks pass, ready to merge", "Rewriting the brief prompt; tests not run yet"",
+ "why": "<=140 chars: the problem this work solves, in the person's own terms, so they remember why it exists. E.g. "The recovery list showed 40 unrelated sessions; only ones opened from our terminals should be there". Not what was done; why",
  "needs": "what it needs from the person right now (an answer, a decision, approval, a login, a merge, a manual test), concrete, <=200 chars. Include a choice the agent asked for earlier that the person never answered. Exactly "" when it needs nothing; never write 'nothing' or a soft suggestion here",
  "phase": "planning" | "building" | "testing" | "review" | "shipping" | "blocked" | "done" | "idle",
  "story": "2-4 short sentences for someone who forgot everything: the goal in the person's own terms, what has been done, where it is now",
@@ -62,7 +66,9 @@ Rules for "next" (0 to 3 items, best first; the person can always type their own
 
 Writing rules: plain English, short sentences, no markdown, no file paths or code unless the person would recognise them.
 Name what the person knows: PR numbers, feature names, the services and words they used in their prompts. Say times
-relative ("2 h ago", "yesterday"). Do not describe the agent's tooling (reading files, running grep); describe outcomes.`;
+relative ("2 h ago", "yesterday"). Always tie actions to purpose: whenever the headline, needs, story or a move names a PR,
+merge, deploy or change, add a few words saying what it is for (the problem it fixes), e.g. "PR #34 ready to merge (recovery
+list without restart)" rather than "PR #34 ready to merge". Do not describe the agent's tooling (reading files, running grep); describe outcomes.`;
 
 const BRIEF_TOOLS_NOTE = `\n\nYou also have read-only tools (Read, Glob, Grep) in the project. Use them sparingly, only when the record leaves
 the state or the right next step unclear (e.g. to check a roadmap or a TODO the person referred to).`;
@@ -204,7 +210,7 @@ Never call SendMessage a second time. Reply with nothing else.`);
         const f = (v, n) => String(v || '').slice(0, n);
         const done = (Array.isArray(j.done) ? j.done : []).map((x) => f(x, 120)).filter(Boolean).slice(0, 4);
         const phase = /^(planning|building|testing|review|shipping|blocked|done|idle)$/.test(j.phase) ? j.phase : '';
-        return { at: Date.now(), status: s.status, headline: clean(j.headline, 120), needs: clean(j.needs, 300), phase, story: f(j.story, 900),
+        return { at: Date.now(), status: s.status, headline: clean(j.headline, 140), why: clean(j.why, 200), needs: clean(j.needs, 300), phase, story: f(j.story, 900),
           about: f(j.about, 600), done, title: f(j.title, 100), project: f(j.project, 500), kind: f(j.kind || 'other', 20), task: f(j.task, 1200), chat: f(j.chat, 1200),
           text: f(j.state, 1500), blocker: String(j.blocker || '').slice(0, 400), next, facts: pageFacts(ctx.facts) };
       } catch (e) { lastErr = e; }
@@ -217,6 +223,7 @@ Never call SendMessage a second time. Reply with nothing else.`);
   const stale = (s, b) => {
     if (b.busy) return false;
     if (!b.for) return true;
+    if (b.headline && b.why === undefined) return true; // written before briefs said why the work exists
     if (b.for >= (s.mtime || 0)) return false;
     return !(s.status === 'busy' && b.status === 'busy' && Date.now() - (b.at || 0) < BUSY_REBRIEF_MS);
   };
@@ -322,12 +329,14 @@ Never call SendMessage a second time. Reply with nothing else.`);
     // The first suggested move of each given agent, for "keep them going".
     nextMoves(ids) { return ids.map((id) => [id, chats.get(id)?.summary?.next?.[0]?.prompt]).filter(([, p]) => p); },
     scan,
+    // This server's terminals as { pid, name }, for the recovery list (see manager-http.js).
+    terminals: () => [...instances.values()].map((x) => ({ id: x.id, pid: x.pty.pid, name: x.name || '' })),
     stop() { clearInterval(scanTimer); clearTimeout(firstScan); if (timer) clearInterval(timer); },
     view() {
       const o = {};
       for (const [id, c] of chats) o[id] = { screen: (find(id)?.status === 'waiting' && find(id)?.terminal) ? screen(find(id).terminal) : '', msgs: c.msgs, pending: !!c.pending, summary: c.summary.text, summarizing: c.summary.busy, brief: { title: c.summary.title || '', task: c.summary.task || '', chat: c.summary.chat || '', project: c.summary.project || '', kind: c.summary.kind || '', blocker: c.summary.blocker || '', next: c.summary.next || [],
         about: c.summary.about || '', done: c.summary.done || [], state: c.summary.text || '', at: c.summary.at || 0, for: c.summary.for || 0,
-        headline: c.summary.headline || '', needs: c.summary.needs || '', phase: c.summary.phase || '', story: c.summary.story || '', facts: c.summary.facts || null } };
+        headline: c.summary.headline || '', why: c.summary.why || '', needs: c.summary.needs || '', phase: c.summary.phase || '', story: c.summary.story || '', facts: c.summary.facts || null } };
       for (const s of known) if (o[s.id]) o[s.id].profile = profile(s.sid);
       return o;
     },

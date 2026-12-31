@@ -26,6 +26,7 @@ function agentMain(s, a, chat) {
   const meta = el('div', 'ameta'); meta.append(statusEl(a)); const ph = phaseEl(b.phase); if (ph) meta.append(ph);
   if (a.mtime) meta.append(el('span', 'when', 'active ' + ago(a.mtime)));
   top.append(meta, el('h2', 'ahl', headline(a)));
+  if (b.why) top.append(el('div', 'why', b.why));
   top.append(el('div', 'sub', `${a.cwd} · ${a.terminal ? 'Remote Terminal' : 'outside Remote Terminal'}`));
   const nd = needsOf(a.id); if (nd) { const n = el('div', 'needs'); n.append(el('b', '', 'Needs you'), el('span', '', nd)); top.append(n); }
   if (f.question && f.question !== nd) { const n = el('div', 'needs q'); n.append(el('b', '', 'Question'), el('span', '', f.question)); top.append(n); }
