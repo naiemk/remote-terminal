@@ -1,6 +1,6 @@
 // Claude sessions that were terminated (terminal killed, server restarted, crash, reboot) rather than
 // quit, so they can be resumed. Only sessions started inside this server's own terminals are tracked:
-// each is remembered in <config>/sessions.json with its terminal's name; when one disappears without a
+// each is remembered in <config>/recovery.json with its terminal's name; when one disappears without a
 // clean quit it moves to the "ended" list, which survives server restarts. Sessions started anywhere else
 // (other apps, background helpers) are never listed. Cheap: small JSON reads and kill(pid, 0).
 import fs from 'node:fs';

@@ -110,7 +110,7 @@ when it ended, the last thing you asked and the last paragraph of Claude's reply
 
 Sessions you quit (`/exit`, `/quit`, Ctrl+C or Ctrl+D) are not listed. A session counts as quit when Claude
 exited by itself with code 0, or when the shell or app that started it is still running after it ended; a
-session whose terminal was killed, or that ended while the server was down, counts as terminated. The list is kept in `~/.remote-terminal-server/sessions.json`
+session whose terminal was killed, or that ended while the server was down, counts as terminated. The list is kept in `~/.remote-terminal-server/recovery.json`
 (the 40 most recent) and is tracked whether or not the manager is running.
 
 Each one keeps the name it was given: the terminal's name, else a name set with `/rename`, else its folder. Restart gives the new terminal that name. Sessions with no transcript (the manager's

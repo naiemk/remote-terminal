@@ -257,7 +257,7 @@ function sendTo(id, text) {
 }
 
 // Claude sessions that were terminated rather than quit, kept across restarts so they can be resumed.
-const ended = createEnded(path.join(CONFIG_DIR, 'sessions.json'), {
+const ended = createEnded(path.join(CONFIG_DIR, 'recovery.json'), {
   terminals: () => [...instances.values()].map((x) => ({ pid: x.pty.pid, name: x.name || '' })),
   onChange: () => mgr?.http.broadcast(),
 });
@@ -329,7 +329,7 @@ async function loadManager() {
   http = H.createManagerServer({
     manager: mm, agents: ag, killTerminal: (id) => { const x = instances.get(id); if (x) killInstance(x); return !!x; }, guide: GUIDE,
     dir: path.join(PUBLIC_DIR, 'manager'), port: MANAGER_PORT, checkRequest, sendTo, readBody, reload: reloadManager, about: () => updater.status(),
-    ended: { list: ended.list, restart: restartSession, dismiss: ended.dismiss },
+    ended: { list: ended.list, restart: restartSession, dismiss: ended.dismiss, owned: true },
   });
   mgr = { manager: mm, agents: ag, http };
   await http.listen();
