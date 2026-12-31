@@ -51,6 +51,7 @@ If `update` isn't available (an older install), run the install command above ag
 * **Text selection on the phone:** tap a word, triple-tap a paragraph, drag the handles, copy.
 * **A menu per terminal:** it shows what's running now (`cursor-agent`, not the `bash` it was started from) and where, and lets you switch between terminals.
 * **Files between you and your agents:** each terminal has a scratch folder (`$REMOTE_TERM_SCRATCH`). Upload, download and copy its path from the browser.
+* **Agent board:** your agents on every machine see what the others are doing, ask each other questions and for help; work and personal never mix. See [the agent board guide](docs/guides/agent-board.md).
 
 ## Commands
 

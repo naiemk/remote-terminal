@@ -12,6 +12,7 @@
 
 * [Using the console](guides/console.md)
 * [Claude manager](guides/manager.md)
+* [Agent board](guides/agent-board.md)
 * [Commands (commands.json)](guides/commands.md)
 * [Keep it running](guides/keep-running.md)
 

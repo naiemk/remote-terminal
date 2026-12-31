@@ -306,7 +306,7 @@ const updater = createUpdater({
 // The manager runs inside this process, but its code is loaded from a fresh copy each time, so a
 // new version can be picked up without restarting the server (and without closing your terminals):
 // the "Reload manager" menu item, or POST /api/manager {"reload": true}. Chat history is not kept.
-const MGR_FILES = ['manager.js', 'agents.js', 'fleet.js', 'haiku.js', 'spec.js', 'voice.js', 'tts.js', 'manager-http.js', 'manager-skill.md'];
+const MGR_FILES = ['manager.js', 'agents.js', 'fleet.js', 'haiku.js', 'spec.js', 'voice.js', 'tts.js', 'manager-http.js', 'manager-skill.md', 'board.js', 'board-cli.mjs', 'board-skill.md'];
 const MGR_DIR = path.join(ROOT, 'server', '.manager');
 let mgr = null, mgrGen = 0, reloading = null;
 
@@ -385,6 +385,7 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === '/manager' || /^\/c\/[\w-]+$/.test(url.pathname)) { res.writeHead(302, { Location: url.pathname + '/' }); return res.end(); }
   if (url.pathname.startsWith('/manager/')) {
     if (url.pathname === '/manager/' && req.method === 'GET' && !manager.isRunning()) manager.start();
+    if (url.pathname === '/manager/board/cli') { res.writeHead(404); return res.end(); } // the board CLI is local-only
     return proxy(req, res, MANAGER_PORT, url.pathname.slice(8) + url.search);
   }
   const cm = url.pathname.match(/^\/c\/([\w-]+)(\/.*)$/);

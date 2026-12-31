@@ -296,10 +296,12 @@ function render(s) {
   window.deckUpdate?.();
   window.talkUpdate?.(s.talk);
   vstatus(s.voice);
-  const id = route();
-  $('board').hidden = !!id; $('agent').hidden = !id;
+  window.boardBadge?.(s);
+  const id = route(), onBoard = !id && !!window.isBoardRoute?.();
+  $('board').hidden = !!id || onBoard; $('agent').hidden = !id; $('bpage').hidden = !onBoard;
   if (id) return renderAgent(s, id);
   shownAgent(null);
+  if (onBoard) return window.renderBoard(s);
   const sum = $('summary');
   sum.textContent = s.summary || (s.running ? 'Manager is starting…' : 'Manager is off. Showing a plain overview.');
   sum.classList.toggle('open', overviewOpen);
@@ -358,7 +360,7 @@ $('more-menu').onclick = async (e) => {
   const m = b.dataset.m; $('more-menu').hidden = true;
   if (m === 'run') { const on = last?.running; return doAct(on ? 'stop' : 'start', {}, undefined, { busy: on ? 'Stopping the manager…' : 'Starting the manager…', done: on ? 'Manager stopped' : 'Manager started' }); }
   const msg = { refresh: ['Refreshing…', 'Refresh requested'], continue_all: ['Asking idle agents to continue…', (j) => (j.sent != null ? `Sent to ${j.sent} agent(s)` : j.told != null ? `Sent to ${j.told} agent(s)` : 'Idle agents are continuing')],
-    inform_agents: ['Telling agents…', (j) => `Told ${j.told ?? 0} idle agent(s)`], reload: ['Reloading the manager…', 'Manager reloading'] }[m] || ['Working…', 'Done'];
+    inform_agents: ['Telling agents…', (j) => `Told ${j.told ?? 0} idle agent(s)`], board_tell: ['Telling agents about the board…', (j) => `Told ${j.told ?? 0} idle agent(s)`], reload: ['Reloading the manager…', 'Manager reloading'] }[m] || ['Working…', 'Done'];
   doAct(m, {}, undefined, { busy: msg[0], done: msg[1] });
 };
 

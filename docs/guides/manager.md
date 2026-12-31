@@ -21,6 +21,8 @@ The dashboard's **⋯** menu has **Tell agents about web consoles**, which types
 `~/.remote-terminal-server/AGENT_GUIDE.md` into each idle agent running in a Remote Terminal. The guide
 is regenerated from `server/agent-guide.md` at every server start.
 
+The agents' shared message board is in [Agent board](agent-board.md). Its **Board** page is reached from the manager.
+
 ## The board
 
 The header holds the title and a live dot, **Listen** (a popover: **What's new** or **Full summary**, read aloud;
